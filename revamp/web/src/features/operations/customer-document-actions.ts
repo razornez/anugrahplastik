@@ -1,13 +1,22 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { getDatabase } from "@/lib/database/client";
-import { auditLogs, businessTransactions, customerAddresses, customerContacts, customers } from "@/lib/database/schema";
-import type { CustomerAddressInput, TransactionCustomerSnapshot } from "./customer-profile";
+import {
+  auditLogs,
+  businessTransactions,
+  customerAddresses,
+  customerContacts,
+  customers,
+  transactionInvoices,
+} from "@/lib/database/schema";
+import { formatCustomerAddress, type CustomerAddressInput, type TransactionCustomerSnapshot } from "./customer-profile";
 import type { CustomerDocumentProfileInput, CustomerDocumentProfileState } from "./customer-document-profile";
+import { getCustomerProfile, snapshotCustomerProfile } from "./customer-profile-service";
+import { quotationLetterSchema } from "./quotation-letter";
 
 const schema = z.object({
   transactionId: z.string().uuid(),
@@ -73,32 +82,37 @@ export async function updateCustomerDocumentProfile(formData: FormData): Promise
               isPrimary: true,
             },
           ];
+      // Unchanged text keeps the structured address it was formatted from. Edited text becomes a
+      // free-form address; keeping the old region names would print them twice after formatting.
       const freeAddress = (
         kind: "billing" | "delivery",
-        addressLine: string,
+        submitted: string,
         previousAddress?: CustomerAddressInput | null,
-      ): CustomerAddressInput | null =>
-        addressLine
-          ? {
-              ...(previousAddress ?? {}),
-              kind,
-              label: previousAddress?.label ?? (kind === "billing" ? "Alamat penagihan" : "Alamat pengiriman"),
-              countryCode: previousAddress?.countryCode || "ZZ",
-              countryName: previousAddress?.countryName || "Belum ditentukan",
-              addressLine,
-              provinceCode: previousAddress?.provinceCode ?? "",
-              provinceName: previousAddress?.provinceName ?? "",
-              regencyCode: previousAddress?.regencyCode ?? "",
-              regencyName: previousAddress?.regencyName ?? "",
-              districtCode: previousAddress?.districtCode ?? "",
-              districtName: previousAddress?.districtName ?? "",
-              villageCode: previousAddress?.villageCode ?? "",
-              villageName: previousAddress?.villageName ?? "",
-              postalCode: previousAddress?.postalCode ?? "",
-              isDefault: true,
-              isStructured: previousAddress?.isStructured ?? false,
-            }
-          : null;
+      ): CustomerAddressInput | null => {
+        const addressLine = submitted.replace(/\r\n?/g, "\n").trim();
+        if (!addressLine) return null;
+        if (previousAddress && formatCustomerAddress(previousAddress) === addressLine)
+          return { ...previousAddress, kind, isDefault: true };
+        return {
+          ...(previousAddress?.id ? { id: previousAddress.id } : {}),
+          kind,
+          label: previousAddress?.label ?? (kind === "billing" ? "Alamat penagihan" : "Alamat pengiriman"),
+          countryCode: previousAddress?.countryCode || "ZZ",
+          countryName: previousAddress?.countryName || "Belum ditentukan",
+          addressLine,
+          provinceCode: "",
+          provinceName: "",
+          regencyCode: "",
+          regencyName: "",
+          districtCode: "",
+          districtName: "",
+          villageCode: "",
+          villageName: "",
+          postalCode: "",
+          isDefault: true,
+          isStructured: false,
+        };
+      };
       const billingAddress = freeAddress("billing", profile.billingAddress, previous?.billingAddress);
       const deliveryAddress = freeAddress(
         "delivery",
@@ -166,9 +180,23 @@ export async function updateCustomerDocumentProfile(formData: FormData): Promise
               ? existingAddresses.find((item) => item.kind === "billing")
               : existingAddresses.find((item) => item.kind === "delivery" && item.isDefault);
           if (existing) {
+            if (address.isStructured) continue;
             await tx
               .update(customerAddresses)
-              .set({ addressLine: address.addressLine, updatedAt: new Date() })
+              .set({
+                addressLine: address.addressLine,
+                provinceCode: null,
+                provinceName: null,
+                regencyCode: null,
+                regencyName: null,
+                districtCode: null,
+                districtName: null,
+                villageCode: null,
+                villageName: null,
+                postalCode: null,
+                isStructured: false,
+                updatedAt: new Date(),
+              })
               .where(eq(customerAddresses.id, existing.id));
           } else {
             await tx.insert(customerAddresses).values({
@@ -206,5 +234,84 @@ export async function updateCustomerDocumentProfile(formData: FormData): Promise
     return { ok: true, message: "Data pelanggan sudah diperbarui.", updatedProfile };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : "Data pelanggan belum dapat disimpan." };
+  }
+}
+
+export type CustomerMasterRefreshState = { ok: boolean; message: string };
+
+/**
+ * Re-reads the customer master into this transaction so a corrected address reaches the next
+ * document revision. Issued invoices keep the address they were issued with, so refreshing is
+ * refused once one exists.
+ */
+export async function refreshCustomerFromMaster(transactionId: string): Promise<CustomerMasterRefreshState> {
+  const user = await getSession();
+  if (!user || !["admin", "sales"].includes(user.role))
+    return { ok: false, message: "Anda tidak memiliki akses untuk mengubah data pelanggan." };
+  const id = z.string().uuid().safeParse(transactionId);
+  if (!id.success) return { ok: false, message: "Transaksi tidak valid." };
+  const database = getDatabase();
+  if (!database) return { ok: false, message: "Database belum terhubung." };
+  try {
+    await database.transaction(async (tx) => {
+      await tx.execute(sql`select id from business_transactions where id = ${id.data} for update`);
+      const [target] = await tx
+        .select({
+          customerId: businessTransactions.customerId,
+          customerSnapshot: businessTransactions.customerSnapshot,
+          quoteLetter: businessTransactions.quoteLetter,
+          cancelledAt: businessTransactions.cancelledAt,
+          fulfilmentStatus: businessTransactions.fulfilmentStatus,
+        })
+        .from(businessTransactions)
+        .where(eq(businessTransactions.id, id.data));
+      if (!target || target.cancelledAt || target.fulfilmentStatus === "completed")
+        throw new Error("Transaksi sudah ditutup atau tidak tersedia.");
+      const [issued] = await tx
+        .select({ id: transactionInvoices.id })
+        .from(transactionInvoices)
+        .where(
+          and(
+            eq(transactionInvoices.transactionId, id.data),
+            inArray(transactionInvoices.status, ["issued", "sent", "partial", "paid", "overdue"]),
+          ),
+        )
+        .limit(1);
+      if (issued) throw new Error("Invoice sudah terbit; alamat pada transaksi ini tidak lagi diubah otomatis.");
+      const profile = await getCustomerProfile(target.customerId);
+      if (!profile) throw new Error("Data pelanggan di master tidak ditemukan.");
+      const previous = target.customerSnapshot as TransactionCustomerSnapshot | null;
+      const snapshot = snapshotCustomerProfile(target.customerId, profile);
+      // Keep the delivery address chosen for this job when it still exists in the master.
+      if (
+        previous?.selectedDeliveryAddressId &&
+        snapshot.deliveryAddresses.some((a) => a.id === previous.selectedDeliveryAddressId)
+      )
+        snapshot.selectedDeliveryAddressId = previous.selectedDeliveryAddressId;
+      const letter = quotationLetterSchema.safeParse(target.quoteLetter);
+      const recipientAddress = formatCustomerAddress(snapshot.billingAddress);
+      await tx
+        .update(businessTransactions)
+        .set({
+          customerSnapshot: snapshot,
+          ...(letter.success && recipientAddress ? { quoteLetter: { ...letter.data, recipientAddress } } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(businessTransactions.id, id.data));
+      await tx.insert(auditLogs).values({
+        actorId: user.id,
+        action: "customer.snapshot_refreshed_from_master",
+        entityType: "transaction",
+        entityId: id.data,
+        metadata: {
+          customerId: target.customerId,
+          quotationAddressUpdated: Boolean(letter.success && recipientAddress),
+        },
+      });
+    });
+    revalidatePath(`/admin/transactions/${id.data}`);
+    return { ok: true, message: "Data pelanggan dan alamat penawaran diperbarui dari master." };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "Data pelanggan belum dapat diperbarui." };
   }
 }

@@ -75,7 +75,7 @@ export async function appendQuotationAttachments(
     for (const page of pdf.getPages()) {
       const { height } = page.getSize();
       page.drawRectangle({ x: 0, y: height - 23, width: page.getWidth(), height: 23, color: rgb(1, 0.94, 0.86) });
-      page.drawText("DRAF CONTOH - BUKAN DOKUMEN RESMI", {
+      page.drawText("SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT", {
         x: 35,
         y: height - 16,
         size: 9,

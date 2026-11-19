@@ -124,5 +124,5 @@ test("PDF membiarkan isian opsional kosong dan mengamankan teks barang", () => {
   assert.equal(data.nomor_polisi, "");
   assert.match(data.baris_barang, /Spacer &lt;script&gt;/);
   assert.doesNotMatch(data.baris_barang, /<script>/);
-  assert.match(data.versi, /Revisi 2/);
+  assert.match(data.versi, /Revision 2/);
 });

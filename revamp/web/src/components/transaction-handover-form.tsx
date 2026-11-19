@@ -1,5 +1,6 @@
 "use client";
 
+import { SubmitButton } from "@/components/submit-button";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { generateHandoverNote } from "@/features/operations/workflow-actions";
@@ -179,9 +180,7 @@ export function TransactionHandoverForm({
           </p>
         ) : !hasProof ? (
           <>
-            <button disabled={!enabled} type="submit">
-              {latestReady ? "Buat revisi PDF" : "Terbitkan PDF"}
-            </button>
+            <SubmitButton disabled={!enabled}>{latestReady ? "Buat revisi PDF" : "Terbitkan PDF"}</SubmitButton>
             {!enabled ? (
               <small>Template STB contoh belum diverifikasi. Bukti dari luar aplikasi tetap bisa diunggah.</small>
             ) : null}
@@ -223,9 +222,7 @@ export function TransactionHandoverForm({
               type="file"
             />
           </label>
-          <button disabled={pending} type="submit">
-            {pending ? "Menyimpan…" : "Simpan bukti penerimaan"}
-          </button>
+          <SubmitButton pending={pending}>{pending ? "Menyimpan…" : "Simpan bukti penerimaan"}</SubmitButton>
           {message ? (
             <p aria-live="polite" role="status">
               {message}

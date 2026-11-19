@@ -11,6 +11,7 @@ function load(relative) {
   const item = new Module(filename, module);
   item.filename = filename;
   item.paths = module.paths;
+  item.require = (id) => (id === "./document-labels" ? require("./helpers/document-labels.cjs") : require(id));
   item._compile(
     ts.transpileModule(readFileSync(filename, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -70,12 +71,12 @@ test("penerimaan parsial hanya mengikat jumlah diterima dan pesan pack menyebut 
   );
 });
 
-test("jadwal rencana WIB berbeda dari tanggal penerbitan, dan snapshot sumber tersimpan", () => {
+test("tanggal kirim berbeda dari tanggal penerbitan, tanpa rencana jam pengiriman", () => {
   const data = delivery.deliveryRenderData({
     number: "SJ/AMB/001/X/2026",
     version: 1,
     issuedAt: new Date("2026-10-14T02:00:00Z"),
-    plannedShipAt: new Date("2026-10-16T03:30:00Z"),
+    shipDate: new Date("2026-10-16T03:30:00Z"),
     customerName: "PT Uji",
     recipientName: "PIC Uji",
     address: "Gudang Uji",
@@ -91,7 +92,9 @@ test("jadwal rencana WIB berbeda dari tanggal penerbitan, dan snapshot sumber te
       logoDataUri: "",
     },
   });
-  assert.match(data.jadwal_pengiriman, /16 Oktober 2026.*10\.30 WIB/);
-  assert.match(data.tanggal, /14 Oktober 2026/);
+  assert.equal(data.tanggal_kirim, "16 October 2026");
+  assert.equal(data.jadwal_pengiriman, data.tanggal_kirim, "older templates read the ship date, not a planned time");
+  assert.doesNotMatch(data.tanggal_kirim, /WIB/);
+  assert.match(data.tanggal, /14 October 2026/);
   assert.equal(data.penerima, "PIC Uji");
 });

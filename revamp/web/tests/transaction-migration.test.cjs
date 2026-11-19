@@ -7,7 +7,7 @@ const pg = require("pg");
 const { drizzle } = require("drizzle-orm/node-postgres");
 const { migrate } = require("drizzle-orm/node-postgres/migrator");
 
-test("migrasi transaksi 0048–0050 berjalan dua kali pada database terisolasi", async (context) => {
+test("migrasi transaksi 0048–0052 berjalan dua kali pada database terisolasi", async (context) => {
   require("dotenv").config({ path: resolve(__dirname, "../.env.local"), quiet: true });
   const connection = process.env.DATABASE_URL;
   if (!connection || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(connection).hostname)) {
@@ -32,6 +32,7 @@ test("migrasi transaksi 0048–0050 berjalan dua kali pada database terisolasi",
         create table transaction_lines(id uuid primary key, transaction_id uuid not null);
         create table production_batches(id uuid primary key, transaction_id uuid not null);
         create table shipments(id uuid primary key);
+        create table document_template_versions(id uuid primary key);
         create schema drizzle;
         create table drizzle.__drizzle_migrations(id serial primary key, hash text not null, created_at bigint);
         insert into drizzle.__drizzle_migrations(hash,created_at) values('isolated-baseline-0047',1792044000000);
@@ -65,7 +66,23 @@ test("migrasi transaksi 0048–0050 berjalan dua kali pada database terisolasi",
       const journal = await pool.query(
         "select count(*)::int as count from drizzle.__drizzle_migrations where created_at > 1792044000000",
       );
-      assert.equal(journal.rows[0].count, 3, "Masing-masing migrasi baru tercatat tepat sekali");
+      assert.equal(journal.rows[0].count, 5, "Masing-masing migrasi baru tercatat tepat sekali");
+      const columns = await pool.query(
+        "select column_name from information_schema.columns where table_name='production_batches' and column_name in ('result_note','updated_at') order by 1",
+      );
+      assert.deepEqual(
+        columns.rows.map((row) => row.column_name),
+        ["result_note", "updated_at"],
+        "Migrasi 0051 menambah kolom hasil produksi",
+      );
+      const templateColumns = await pool.query(
+        "select column_name from information_schema.columns where table_name='document_template_versions' and column_name in ('html_source','html_custom') order by 1",
+      );
+      assert.deepEqual(
+        templateColumns.rows.map((row) => row.column_name),
+        ["html_custom", "html_source"],
+        "Migrasi 0052 menyimpan HTML setiap versi template",
+      );
     } finally {
       await pool.end();
     }

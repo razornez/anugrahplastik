@@ -35,15 +35,15 @@ const templates = {
     label: "Penawaran Resmi",
     file: "penawaran-docgen.html",
     config: {
-      title: "SURAT PENAWARAN",
-      opening: "Dengan hormat, berikut kami sampaikan penawaran untuk kebutuhan Anda.",
-      footer: "Dokumen ini diterbitkan secara elektronik oleh Anugrah Plastik.",
-      signatureLabel: "Hormat kami,",
+      title: "QUOTATION",
+      opening: "Dear Sir/Madam, please find our quotation for your requirements.",
+      footer: "This document is issued electronically by Anugrah Plastik.",
+      signatureLabel: "Yours sincerely,",
       validityDays: 7,
-      freight: "Disepakati terpisah.",
-      payment: "Uang muka 50%; pelunasan 50% setelah barang diterima.",
-      leadTime: "Pengerjaan dimulai setelah PO dan uang muka diterima.",
-      notes: "Drawing dan spesifikasi yang dilampirkan menjadi bagian dari penawaran ini.",
+      freight: "To be agreed separately.",
+      payment: "Down payment 50%; remaining 50% after the goods are received.",
+      leadTime: "Work starts after the PO and down payment are received.",
+      notes: "Attached drawings and specifications form part of this quotation.",
     },
   },
   invoice: {
@@ -51,35 +51,36 @@ const templates = {
     file: "invoice-resmi-docgen.html",
     config: {
       title: "INVOICE",
-      opening: "Berikut rincian tagihan untuk pekerjaan yang telah disepakati.",
-      footer: "Mohon cantumkan nomor invoice saat melakukan konfirmasi pembayaran.",
-      signatureLabel: "Hormat kami,",
-      paymentTerms: "Pembayaran paling lambat pada tanggal jatuh tempo.",
-      footerNote: "Konfirmasi pembayaran melalui kontak resmi Anugrah Plastik.",
+      opening: "Below are the billing details for the agreed work.",
+      footer: "Please quote the invoice number when confirming payment.",
+      signatureLabel: "Yours sincerely,",
+      paymentTerms: "Payment is due by the due date.",
+      footerNote: "Confirm payment through the official Anugrah Plastik contacts.",
     },
   },
   delivery: {
     label: "Surat Jalan Resmi",
     file: "surat-jalan-docgen.html",
     config: {
-      title: "SURAT JALAN",
-      opening: "Mohon periksa barang dan kemasan pada saat penerimaan.",
-      footer: "Nama tercetak bukan tanda tangan atau bukti penerimaan. Bukti terima dicatat melalui STB.",
-      signatureLabel: "Penerima",
-      receiptInstruction: "Periksa jumlah dan kondisi barang sebelum menandatangani dokumen penerimaan.",
-      notes: "Laporkan selisih atau kerusakan kepada PIC transaksi.",
+      title: "DELIVERY NOTE",
+      opening: "Please check the goods and packaging on receipt.",
+      footer:
+        "A printed name is not a signature or proof of receipt. Receipt is recorded through the handover receipt.",
+      signatureLabel: "Receiver",
+      receiptInstruction: "Check the quantity and condition of the goods before signing the receipt.",
+      notes: "Report any discrepancy or damage to the transaction PIC.",
     },
   },
   handover: {
     label: "STB Resmi",
     file: "bast-docgen.html",
     config: {
-      title: "SURAT TERIMA BARANG",
-      opening: "Dokumen ini mencatat penyerahan dan penerimaan barang.",
-      footer: "Nama tercetak bukan tanda tangan. Unggah salinan bertanda tangan sebagai bukti penerimaan.",
-      signatureLabel: "Penerima",
-      acceptanceStatement: "Barang telah diperiksa berdasarkan jumlah dan kondisi yang tercantum.",
-      conditionNotes: "Catat setiap selisih, kerusakan, atau tindak lanjut yang diperlukan.",
+      title: "GOODS HANDOVER RECEIPT",
+      opening: "This document records the handover and receipt of goods.",
+      footer: "A printed name is not a signature. Upload the signed copy as proof of receipt.",
+      signatureLabel: "Receiver",
+      acceptanceStatement: "The goods have been checked against the quantity and condition listed.",
+      conditionNotes: "Record any discrepancy, damage, or required follow-up.",
     },
   },
 };
@@ -95,14 +96,30 @@ function placeholderContract(html) {
   return [...new Set([...html.matchAll(/{{{?\s*([a-zA-Z0-9_.]+)\s*}?}}/g)].map((match) => match[1]))].sort();
 }
 
-function anonymousData(html) {
+// One sample row per document with the same columns the application renders.
+const sampleRows = {
+  quotation:
+    "<tr><td>1</td><td>Spacer contoh</td><td>Moulding baru</td><td>PP</td><td>5.000 SET</td><td>Rp100</td><td>Rp500.000</td><td>Rp50.000 (10%)</td></tr>",
+  invoice:
+    '<tr><td>1</td><td>Spacer contoh</td><td>PP</td><td class="number">5.000</td><td>SET</td><td class="money">Rp100</td><td class="money">Rp500.000</td><td class="money">Rp50.000 (10%)</td></tr>',
+  delivery:
+    '<tr><td>1</td><td>Spacer contoh</td><td>PP</td><td class="number">5.000</td><td>SET</td><td class="packaging">10</td><td class="packaging">50 × 100 pcs</td><td>Barang baik</td></tr>',
+  handover:
+    "<tr><td>1</td><td>Spacer contoh</td><td>10</td><td>50 × 100 pcs</td><td>5.000 SET</td><td>5.000 SET</td><td>120</td><td>Barang baik</td></tr>",
+};
+
+function anonymousData(kind, html) {
   const data = { isDummy: false, isPreview: true };
-  for (const key of placeholderContract(html)) data[key] = "Belum tersedia";
+  for (const key of placeholderContract(html)) data[key] = "Not available";
   data.penerbit = "CV. ANUGRAHPLASTIK MANDIRI BANDUNG";
-  data.nama_pelanggan = "PT PELANGGAN CONTOH";
+  data.nama_pelanggan = "PT SAMPLE CUSTOMER";
   data.penerima = "PENERIMA CONTOH";
-  data.baris_barang =
-    "<tr><td>1</td><td>Barang contoh</td><td>1 pcs</td><td>Belum tersedia</td><td>Rp1.000</td><td>Rp1.000</td><td>Belum tersedia</td></tr>";
+  data.baris_barang = sampleRows[kind] ?? sampleRows.invoice;
+  data.kepala_diskon = "<th>Discount</th>";
+  data.baris_diskon =
+    "<tr><td>Discount</td><td>-Rp50.000</td></tr><tr><td>Total Price After Discount</td><td>Rp450.000</td></tr>";
+  data.kepala_kemasan = '<th class="packaging">Sacks</th><th class="packaging">Plastic Packs</th>';
+  data.ringkasan = '<tr class="grand"><th>Grand Total</th><td>Rp1.000</td></tr>';
   return data;
 }
 
@@ -120,7 +137,7 @@ async function smokePdf(templateId, kind, html) {
     {
       method: "POST",
       headers: { ...headers, "Idempotency-Key": operationKey },
-      body: JSON.stringify({ template: templateId, items: [{ ref: operationKey, data: anonymousData(html) }] }),
+      body: JSON.stringify({ template: templateId, items: [{ ref: operationKey, data: anonymousData(kind, html) }] }),
     },
     `Smoke PDF ${kind} gagal dimulai.`,
   );
@@ -186,7 +203,7 @@ async function publish(kind, template, html) {
   const previewResponse = await fetch(`https://docgen.razornez.net/v1/templates/${templateId}/preview`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ data: anonymousData(html) }),
+    body: JSON.stringify({ data: anonymousData(kind, html) }),
     signal: AbortSignal.timeout(30_000),
     cache: "no-store",
   });

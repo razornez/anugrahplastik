@@ -73,12 +73,28 @@ export default async function ProfilePage({
           <InstallAppButton />
         </article>
         {user.role === "admin" ? (
-          <article className="profile-card profile-card--team">
-            <small>Administrasi</small>
-            <h2>Tim & kredensial</h2>
-            <p>Buat akun, atur peran, nonaktifkan akses, atau reset kredensial secara aman.</p>
-            <Link href="/admin/team">Kelola tim</Link>
-          </article>
+          <>
+            <article className="profile-card profile-card--team">
+              <small>Administrasi</small>
+              <h2>Tim & kredensial</h2>
+              <p>Buat akun, atur peran, nonaktifkan akses, atau reset kredensial secara aman.</p>
+              <Link href="/admin/team">Kelola tim</Link>
+            </article>
+            <article className="profile-card profile-card--team profile-card--documents">
+              <small>Administrasi</small>
+              <h2>Dokumen resmi</h2>
+              <p>
+                Atur identitas penerbit, nomor urut penawaran, invoice, surat jalan, dan STB, serta template PDF dan
+                email (isi teks, judul, dan penutup dokumen).
+              </p>
+              <div className="profile-card__links">
+                <Link href="/admin/settings/documents?section=identity#identity">Identitas penerbit</Link>
+                <Link href="/admin/settings/documents?section=numbers#numbers">Nomor urut dokumen</Link>
+                <Link href="/admin/settings/templates?area=pdf">Template PDF</Link>
+                <Link href="/admin/settings/email-templates">Template email</Link>
+              </div>
+            </article>
+          </>
         ) : null}
         <section className="profile-card profile-card--security" id="change-pin">
           <small>Keamanan</small>

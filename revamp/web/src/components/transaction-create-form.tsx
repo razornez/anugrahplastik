@@ -1,5 +1,6 @@
 "use client";
 
+import { SubmitButton } from "@/components/submit-button";
 import { useActionState, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createTransaction } from "@/features/operations/actions";
@@ -8,11 +9,13 @@ type CustomerOption = { id: string; code: string; name: string };
 
 type TransactionCreateFormProps = {
   customerCount: number;
+  /** Local test mode: only [UJI] customers are offered and the title is marked automatically. */
+  testMode?: boolean;
 };
 
 const searchDelayMs = 180;
 
-export function TransactionCreateForm({ customerCount }: TransactionCreateFormProps) {
+export function TransactionCreateForm({ customerCount, testMode = false }: TransactionCreateFormProps) {
   const router = useRouter();
   const listId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -128,6 +131,11 @@ export function TransactionCreateForm({ customerCount }: TransactionCreateFormPr
             <p className="eyebrow">Transaksi baru</p>
             <h2 id="transaction-create-title">Mulai dari kebutuhan customer.</h2>
             <p>Detail nilai, barang, dan dokumen dilengkapi pada tahap Penawaran.</p>
+            {testMode ? (
+              <p className="transaction-create__message transaction-create__message--success" role="note">
+                Mode uji: hanya customer [UJI] yang tersedia, dan judul otomatis diawali [UJI].
+              </p>
+            ) : null}
           </div>
           <button aria-label="Tutup" className="dialog-close" onClick={closeDialog} type="button">
             ×
@@ -196,7 +204,9 @@ export function TransactionCreateForm({ customerCount }: TransactionCreateFormPr
             <input
               disabled={!customerCount || isPending}
               name="title"
-              placeholder="Contoh: Reproduksi cover gear"
+              placeholder={
+                testMode ? "Contoh: Reproduksi cover gear (otomatis diawali [UJI])" : "Contoh: Reproduksi cover gear"
+              }
               required
             />
           </label>
@@ -204,9 +214,9 @@ export function TransactionCreateForm({ customerCount }: TransactionCreateFormPr
             <button className="transaction-create__cancel" onClick={closeDialog} type="button">
               Batal
             </button>
-            <button disabled={!customerCount || !selected || isPending} type="submit">
+            <SubmitButton disabled={!customerCount || !selected} pending={isPending}>
               {isPending ? "Menyimpan…" : "Buat dan buka penawaran"}
-            </button>
+            </SubmitButton>
           </div>
           {state.status !== "idle" ? (
             <p

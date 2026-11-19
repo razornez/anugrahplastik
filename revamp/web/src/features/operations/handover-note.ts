@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { readShipmentLogistics, type ShipmentLogistics } from "./delivery-note";
+import { defaultLabels, fillLabel } from "./document-labels";
+import { packagingValue, readShipmentLogistics, type ShipmentLogistics } from "./delivery-note";
 import { quantityMillis } from "./invoice-math";
 
 const quantity = z.string().regex(/^\d{1,7}(?:\.\d{1,3})?$/);
@@ -95,6 +96,8 @@ function html(value: string) {
 
 const fmt = (value: string) => new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 }).format(Number(value));
 
+const labelDefaults = defaultLabels("handover");
+
 export function handoverRenderData(input: {
   number: string;
   version: number;
@@ -108,26 +111,32 @@ export function handoverRenderData(input: {
   details: HandoverDetails;
   lines: { lineId: string; description: string; unit: string; quantity: string; logistics: ShipmentLogistics }[];
   issuer: { legalName: string; address: string; phone: string; email: string; website: string; logoDataUri: string };
+  /** Wording saved in the active template version (see document-labels.ts). */
+  labels?: Record<string, string>;
 }) {
   return {
     nomor_stb: input.number,
-    versi: input.version > 1 ? `Revisi ${input.version}` : "Penerbitan pertama",
-    tanggal: new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
+    versi:
+      input.version > 1
+        ? fillLabel(input.labels?.label_revision ?? labelDefaults.label_revision, { n: input.version })
+        : (input.labels?.label_first_issue ?? labelDefaults.label_first_issue),
+    tanggal: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
     nama_pelanggan: input.customerName,
     penerima: input.details.recipient,
     lokasi: input.details.location,
     kondisi:
       input.details.condition === "good"
-        ? "Sesuai"
+        ? (input.labels?.label_condition_good ?? labelDefaults.label_condition_good)
         : input.details.condition === "partial"
-          ? "Sebagian"
-          : "Ada kerusakan",
+          ? (input.labels?.label_condition_partial ?? labelDefaults.label_condition_partial)
+          : (input.labels?.label_condition_damaged ?? labelDefaults.label_condition_damaged),
     catatan: input.details.note,
     nomor_pengiriman: input.shipmentNo,
     nomor_surat_jalan: input.deliveryNo,
     nomor_po: input.poNo,
-    nomor_do: input.deliveryOrderNo,
-    referensi_po_do: [input.poNo, input.deliveryOrderNo].filter(Boolean).join(" / "),
+    // The surat jalan number replaced the separate Delivery Order number.
+    nomor_do: "",
+    referensi_po_do: input.poNo,
     nomor_polisi: input.vehiclePlate,
     nama_penyerah: input.details.senderName,
     nama_supir: input.details.driverName,
@@ -142,11 +151,7 @@ export function handoverRenderData(input: {
       .map((line, index) => {
         const logistics = readShipmentLogistics(line.logistics);
         const accepted = input.details.items.find((item) => item.lineId === line.lineId)?.accepted ?? "0";
-        const pack = logistics.packCount ? fmt(logistics.packCount) : "";
-        const packText = logistics.piecesPerPack
-          ? `${pack ? `${pack} × ` : ""}${fmt(logistics.piecesPerPack)} pcs/pack`
-          : pack;
-        return `<tr><td>${index + 1}</td><td>${html(line.description)}</td><td>${logistics.karungCount ? fmt(logistics.karungCount) : ""}</td><td>${packText}</td><td>${fmt(line.quantity)} ${html(line.unit)}</td><td>${fmt(accepted)} ${html(line.unit)}</td><td>${logistics.netKg ? fmt(logistics.netKg) : ""}</td><td>${html(logistics.remark)}</td></tr>`;
+        return `<tr><td>${index + 1}</td><td>${html(line.description)}</td><td>${html(packagingValue(logistics, "karung"))}</td><td>${html(packagingValue(logistics, "pack"))}</td><td>${fmt(line.quantity)} ${html(line.unit)}</td><td>${fmt(accepted)} ${html(line.unit)}</td><td>${logistics.netKg ? fmt(logistics.netKg) : ""}</td><td>${html(logistics.remark)}</td></tr>`;
       })
       .join(""),
     // Backward-compatible fields for the existing dummy template.

@@ -1,21 +1,44 @@
 import { z } from "zod";
+import { defaultLabels, fillLabel } from "./document-labels";
 
 const optionalCount = z.string().regex(/^$|^[1-9]\d{0,6}$/, "Isi bilangan bulat positif atau kosong.");
 const optionalWeight = z.string().regex(/^$|^\d{1,9}(?:\.\d{1,3})?$/, "Isi kg dengan maksimal 3 desimal.");
+const packagingKey = z.string().regex(/^[a-z0-9_-]{1,24}$/);
 
+/**
+ * Per item packaging values. `packaging` holds the editable columns (Sacks, Plastic Packs, …);
+ * the fixed fields remain so shipments saved before editable columns keep printing correctly.
+ */
 export const shipmentLogisticsSchema = z.object({
-  karungCount: optionalCount,
-  packCount: optionalCount,
-  piecesPerPack: optionalCount,
-  grossKg: optionalWeight,
-  netKg: optionalWeight,
+  karungCount: optionalCount.optional().default(""),
+  packCount: optionalCount.optional().default(""),
+  piecesPerPack: optionalCount.optional().default(""),
+  grossKg: optionalWeight.optional().default(""),
+  netKg: optionalWeight.optional().default(""),
+  packaging: z
+    .record(packagingKey, z.string().trim().max(40, "Isi kemasan maksimal 40 karakter."))
+    .optional()
+    .default({}),
   remark: z.string().trim().max(300),
 });
+
+export const packagingColumnSchema = z.object({
+  key: packagingKey,
+  label: z.string().trim().min(1, "Nama kolom kemasan wajib diisi.").max(40),
+});
+
+export const defaultPackagingColumns = [
+  { key: "karung", label: "Sacks" },
+  { key: "pack", label: "Plastic Packs" },
+];
 
 export const deliveryDetailsSchema = z.object({
   recipientContactId: z.string().max(80).optional().default(""),
   deliveryAddressId: z.string().max(80).optional().default(""),
-  deliveryOrderNo: z.string().trim().max(80),
+  // The separate Delivery Order number was retired: the surat jalan number is the delivery order number.
+  deliveryOrderNo: z.string().trim().max(80).optional().default(""),
+  addressMode: z.enum(["quotation", "custom"]).optional().default("custom"),
+  packagingColumns: z.array(packagingColumnSchema).max(6).optional(),
   senderName: z.string().trim().max(120),
   driverName: z.string().trim().max(120),
   receiverSignatureName: z.string().trim().max(120),
@@ -25,6 +48,7 @@ export const deliveryDetailsSchema = z.object({
 
 export type ShipmentLogistics = z.infer<typeof shipmentLogisticsSchema>;
 export type DeliveryDetails = z.infer<typeof deliveryDetailsSchema>;
+export type PackagingColumn = z.infer<typeof packagingColumnSchema>;
 
 export const emptyLogistics: ShipmentLogistics = {
   karungCount: "",
@@ -32,6 +56,7 @@ export const emptyLogistics: ShipmentLogistics = {
   piecesPerPack: "",
   grossKg: "",
   netKg: "",
+  packaging: {},
   remark: "",
 };
 
@@ -39,6 +64,8 @@ export const emptyDeliveryDetails: DeliveryDetails = {
   recipientContactId: "",
   deliveryAddressId: "",
   deliveryOrderNo: "",
+  addressMode: "custom",
+  packagingColumns: undefined,
   senderName: "",
   driverName: "",
   receiverSignatureName: "",
@@ -54,6 +81,25 @@ export function readShipmentLogistics(value: unknown): ShipmentLogistics {
 export function readDeliveryDetails(value: unknown): DeliveryDetails {
   const parsed = deliveryDetailsSchema.safeParse(value);
   return parsed.success ? parsed.data : emptyDeliveryDetails;
+}
+
+/** Columns chosen for a shipment; shipments saved before editable columns use the defaults. */
+export function packagingColumnsFor(details: DeliveryDetails): PackagingColumn[] {
+  return details.packagingColumns ?? defaultPackagingColumns;
+}
+
+const count = (value: string) => new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 }).format(Number(value));
+
+/** Value for one packaging column, falling back to the fixed fields of older shipments. */
+export function packagingValue(logistics: ShipmentLogistics, key: string) {
+  const value = logistics.packaging[key];
+  if (value !== undefined) return value;
+  if (key === "karung") return logistics.karungCount ? count(logistics.karungCount) : "";
+  if (key === "pack") {
+    const pack = logistics.packCount ? count(logistics.packCount) : "";
+    return logistics.piecesPerPack ? `${pack ? `${pack} × ` : ""}${count(logistics.piecesPerPack)} pcs/pack` : pack;
+  }
+  return "";
 }
 
 export function validateShipmentLogistics(logistics: ShipmentLogistics, quantity: string, unit: string) {
@@ -84,6 +130,24 @@ export function formatDeliveryNumber(value: number, date: Date) {
   return `SJ/AMB/${String(value).padStart(3, "0")}/${months[month - 1]}/${year}`;
 }
 
+/** A typed surat jalan number; uppercase letters, digits, and simple separators only. */
+export const manualDeliveryNumberSchema = z
+  .string()
+  .trim()
+  .max(80, "Nomor surat jalan maksimal 80 karakter.")
+  .regex(
+    /^$|^[A-Za-z0-9][A-Za-z0-9 ./-]*$/,
+    "Nomor surat jalan hanya boleh berisi huruf, angka, spasi, titik, / dan -.",
+  );
+
+/** The running sequence of an official-format number, so a typed number can move the counter forward. */
+export function officialDeliverySequence(value: string): { sequence: number; year: number } | null {
+  const match = /^SJ\/AMB\/(\d{1,6})\/(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\/(\d{4})$/.exec(value.trim());
+  if (!match) return null;
+  const sequence = Number(match[1]);
+  return sequence > 0 ? { sequence, year: Number(match[2]) } : null;
+}
+
 function html(value: string) {
   return value.replace(/[&<>"']/g, (character) => {
     const replacements: Record<string, string> = {
@@ -97,35 +161,42 @@ function html(value: string) {
   });
 }
 
-const count = (value: string) => new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 }).format(Number(value));
+const labelDefaults = defaultLabels("delivery");
 
 export function deliveryRenderData(input: {
   number: string;
   version: number;
   issuedAt: Date;
-  plannedShipAt?: Date | null;
+  shipDate?: Date | null;
   customerName: string;
   recipientName: string;
   address: string;
   poNo: string;
   details: DeliveryDetails;
-  lines: { description: string; quantity: string; unit: string; logistics: ShipmentLogistics }[];
+  lines: { description: string; material?: string; quantity: string; unit: string; logistics: ShipmentLogistics }[];
   issuer: { legalName: string; address: string; phone: string; email: string; website: string; logoDataUri: string };
+  /** Wording saved in the active template version (see document-labels.ts). */
+  labels?: Record<string, string>;
 }) {
+  const columns = packagingColumnsFor(input.details);
+  const shipDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(
+    input.shipDate ?? input.issuedAt,
+  );
   return {
     nomor_surat_jalan: input.number,
-    versi: input.version > 1 ? `Revisi ${input.version}` : "Penerbitan pertama",
-    tanggal: new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
-    jadwal_pengiriman: input.plannedShipAt
-      ? new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long", timeStyle: "short" }).format(
-          input.plannedShipAt,
-        ) + " WIB"
-      : "Belum dijadwalkan",
+    versi:
+      input.version > 1
+        ? fillLabel(input.labels?.label_revision ?? labelDefaults.label_revision, { n: input.version })
+        : (input.labels?.label_first_issue ?? labelDefaults.label_first_issue),
+    tanggal: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
+    tanggal_kirim: shipDate,
+    // Older published templates still read this key; it now carries the ship date, not a plan.
+    jadwal_pengiriman: shipDate,
     nama_pelanggan: input.customerName,
     penerima: input.recipientName,
     alamat: input.address,
     nomor_po: input.poNo,
-    nomor_do: input.details.deliveryOrderNo,
+    nomor_do: "",
     nama_pengirim: input.details.senderName,
     nama_supir: input.details.driverName,
     nama_penerima_ttd: input.details.receiverSignatureName,
@@ -137,13 +208,13 @@ export function deliveryRenderData(input: {
     email_penerbit: input.issuer.email,
     situs_penerbit: input.issuer.website,
     logo: input.issuer.logoDataUri,
+    kepala_kemasan: columns.map((column) => `<th class="packaging">${html(column.label)}</th>`).join(""),
     baris_barang: input.lines
       .map((item, index) => {
-        const pack = item.logistics.packCount ? count(item.logistics.packCount) : "";
-        const packDetail = item.logistics.piecesPerPack
-          ? `${pack ? `${pack} × ` : ""}${count(item.logistics.piecesPerPack)} pcs/pack`
-          : pack;
-        return `<tr><td>${index + 1}</td><td>${html(item.description)}</td><td>${item.logistics.karungCount ? count(item.logistics.karungCount) : ""}</td><td>${packDetail}</td><td>${count(item.quantity)} ${html(item.unit)}</td><td>${item.logistics.grossKg ? count(item.logistics.grossKg) : ""}</td><td>${item.logistics.netKg ? count(item.logistics.netKg) : ""}</td><td>${html(item.logistics.remark)}</td></tr>`;
+        const packaging = columns
+          .map((column) => `<td class="packaging">${html(packagingValue(item.logistics, column.key))}</td>`)
+          .join("");
+        return `<tr><td>${index + 1}</td><td>${html(item.description)}</td><td>${html(item.material ?? "")}</td><td class="number">${count(item.quantity)}</td><td>${html(item.unit)}</td>${packaging}<td>${html(item.logistics.remark)}</td></tr>`;
       })
       .join(""),
     // Compatibility fields for existing dummy templates until the new version is published.

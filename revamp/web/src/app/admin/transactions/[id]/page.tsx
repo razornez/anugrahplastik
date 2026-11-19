@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { SubmitButton } from "@/components/submit-button";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminPageHeader } from "@/components/admin-page-header";
@@ -8,10 +8,11 @@ import { TransactionShipmentForm } from "@/components/transaction-shipment-form"
 import { TransactionInvoiceForm } from "@/components/transaction-invoice-form";
 import { TransactionHandoverForm } from "@/components/transaction-handover-form";
 import { TransactionActionFeedback } from "@/components/transaction-action-feedback";
+import { TransactionChangeHighlight } from "@/components/transaction-change-highlight";
 import { TransactionDesignFiles } from "@/components/transaction-design-files";
-import { UncontrolledRupiahInput } from "@/components/rupiah-input";
 import { TransactionManagement, TransactionTitleEditor } from "@/components/transaction-management";
 import { CustomerDocumentProfileSheet } from "@/components/customer-document-profile-sheet";
+import { CustomerMasterRefreshButton } from "@/components/customer-master-refresh-button";
 import { TransactionPaymentAttention } from "./transaction-payment-attention";
 import {
   fillEmailSubject,
@@ -21,7 +22,15 @@ import {
 import { TransactionEmailComposer } from "@/components/transaction-email-composer";
 import { getSession } from "@/lib/auth/session";
 import { requireOperationsAccess } from "@/features/operations/access";
-import { recordTransactionPayment, releaseProduction, verifyTransactionPayment } from "@/features/operations/actions";
+import { verifyTransactionPayment, voidTransactionPayment } from "@/features/operations/actions";
+import {
+  addProductionRow,
+  autofillProductionRows,
+  deleteProductionRow,
+  pullProductionRowsFromQuotation,
+  saveProductionRow,
+  toggleProductionDone,
+} from "@/features/operations/production-actions";
 import { quotationTemplateReady } from "@/features/operations/docgen";
 import {
   DOCGEN_TEST_RECIPIENT,
@@ -30,14 +39,26 @@ import {
   docGenTemplateReady,
   localQaRendererEnabled,
 } from "@/features/operations/docgen-policy";
-import { getTransactionDetail } from "@/features/operations/service";
+import { getInvoiceIssuer } from "@/features/operations/invoice-settings";
+import { getTransactionDetail, suggestedDeliveryNumber } from "@/features/operations/service";
 import { getTransactionDeletionImpact } from "@/features/operations/transaction-deletion";
-import { transactionStepStates, workspaceMoney } from "@/features/operations/transaction-workspace";
+import {
+  invoiceCancelBlocker,
+  outstandingPayment,
+  paymentExcesses,
+  suggestedPayment,
+  transactionStepStates,
+  workspaceMoney,
+} from "@/features/operations/transaction-workspace";
 import { readDeliveryDetails, readShipmentLogistics } from "@/features/operations/delivery-note";
 import type { TransactionCustomerSnapshot } from "@/features/operations/customer-profile";
 import { shipmentAvailableByLine } from "@/features/operations/shipment-stock";
 import { acceptedAmount, handoverDetailsSchema } from "@/features/operations/handover-note";
-import { readQuotationLetter, type QuotationTemplateDefaults } from "@/features/operations/quotation-letter";
+import {
+  quotationLetterSchema,
+  readQuotationLetter,
+  type QuotationTemplateDefaults,
+} from "@/features/operations/quotation-letter";
 import { getActiveDocumentTemplate, type DocumentTemplateKind } from "@/features/operations/document-templates";
 import {
   documentRecoveryBlocker,
@@ -45,6 +66,10 @@ import {
   readDocumentReview,
 } from "@/features/operations/document-review";
 import { quotationDocumentReadiness, type DocumentReadinessResult } from "@/features/operations/document-readiness";
+import { CancelWithReason } from "@/components/cancel-with-reason";
+import { DocumentViewerButton } from "@/components/document-viewer-button";
+import { TransactionPaymentForm } from "@/components/transaction-payment-form";
+import { ReissueDocumentForm } from "@/components/reissue-document-form";
 import styles from "../transactions.module.css";
 import {
   invoiceCountsAsIssued,
@@ -53,15 +78,16 @@ import {
 } from "@/features/operations/transaction-status";
 import {
   closeTransaction,
-  completeProductionBatch,
-  createProductionBatch,
   generateDeliveryNote,
+  generateHandoverNote,
+  cancelInvoice,
   generateQuotation,
   linkTransactionEmail,
+  recordOrderWithoutPo,
   markShipmentSent,
   mapProductionBatchToLine,
+  reissueInvoicePdf,
   retryDocumentGeneration,
-  saveProductionTargetDate,
 } from "@/features/operations/workflow-actions";
 
 export const instant = false;
@@ -69,6 +95,11 @@ export const instant = false;
 type Transaction = NonNullable<Awaited<ReturnType<typeof getTransactionDetail>>>;
 type Document = Transaction["documents"][number];
 type Step = "quote" | "order" | "payment" | "production" | "delivery" | "handover";
+
+/** Customer purchase orders are uploaded files; only real PDFs can travel as the email attachment. */
+function documentIsPdf(document: Document) {
+  return /\.pdf$/i.test(document.originalName ?? "") || /\.pdf$/i.test(document.storagePath ?? "");
+}
 
 function documentEmailAllowed(transaction: Transaction, document: Document) {
   if (document.type === "contract") return false;
@@ -159,6 +190,20 @@ const documentLabels: Record<string, string> = {
   bast: "Surat serah terima barang (STB)",
   bast_signed: "STB bertanda tangan",
 };
+// Customer emails are written in English, so the {{documentName}} variable uses these names.
+const emailDocumentNames: Record<string, string> = {
+  quotation: "quotation",
+  quotation_attachment: "quotation attachment",
+  purchase_order: "purchase order",
+  invoice_dp: "down payment invoice",
+  invoice_final: "invoice",
+  invoice_settlement: "settlement invoice",
+  payment_proof: "payment proof",
+  tax_invoice: "tax invoice",
+  delivery_note: "delivery note",
+  bast: "goods handover receipt",
+  bast_signed: "signed goods handover receipt",
+};
 
 function latestQuoteMatches(transaction: Transaction) {
   return transaction.workspace.currentQuote;
@@ -198,9 +243,7 @@ function nextAction(step: Step, transaction: Transaction) {
           ? "Invoice yang telah terbit sudah lunas. Tagihan tambahan, jika diperlukan, tetap dicatat di langkah ini."
           : "Buat tagihan atau catat pembayaran pelanggan.";
     case "production":
-      return transaction.header.fulfilmentStatus === "not_released"
-        ? "Administrator memeriksa kesiapan sebelum pekerjaan masuk produksi."
-        : "Catat sampel atau batch yang sedang dikerjakan.";
+      return "Tarik barang dari penawaran ke tabel produksi, lalu tandai setiap baris yang selesai.";
     case "delivery":
       return "Siapkan pengiriman sesuai jumlah barang, lalu periksa surat jalan.";
     case "handover":
@@ -208,14 +251,49 @@ function nextAction(step: Step, transaction: Transaction) {
   }
 }
 
+/** What printing this document again means, per document type; only the newest version of each can be reprinted. */
+function reissueFor(transaction: Transaction, document: Document) {
+  if (document.direction !== "outbound" || document.status !== "ready" || !document.storagePath) return null;
+  const payload = (document.payload ?? {}) as { shipmentId?: string; details?: unknown };
+  const newest = (matches: (item: Document) => boolean) =>
+    transaction.documents
+      .filter((item) => item.type === document.type && matches(item))
+      .every((item) => item.version <= document.version);
+  if (document.type === "quotation" && newest(() => true))
+    return { action: generateQuotation, fields: { transactionId: transaction.header.id } };
+  if (
+    (document.type === "invoice_dp" || document.type === "invoice_final") &&
+    newest((item) => item.invoiceId === document.invoiceId)
+  )
+    return { action: reissueInvoicePdf, fields: { documentId: document.id, confirmed: "yes" } };
+  if (document.type === "delivery_note") {
+    const shipment = transaction.shipments.find((item) => item.deliveryDocumentId === document.id);
+    return shipment ? { action: generateDeliveryNote, fields: { shipmentId: shipment.id } } : null;
+  }
+  if (
+    document.type === "bast" &&
+    payload.shipmentId &&
+    payload.details &&
+    newest((item) => (item.payload as { shipmentId?: string } | null)?.shipmentId === payload.shipmentId)
+  )
+    return {
+      action: generateHandoverNote,
+      fields: { shipmentId: payload.shipmentId, details: JSON.stringify(payload.details) },
+    };
+  return null;
+}
+
 async function DocumentList({
   documents,
   transaction,
   canRetry = false,
+  inline = false,
 }: {
   documents: Document[];
   transaction: Transaction;
   canRetry?: boolean;
+  /** Compact lines for a table cell: no icon or title, just the version, status and the action buttons. */
+  inline?: boolean;
 }) {
   if (!documents.length) return <p className="transaction-flow-empty">Belum ada dokumen pada langkah ini.</p>;
   const [quotationTemplates, invoiceTemplates, deliveryTemplates, handoverTemplates, currentUser] = await Promise.all([
@@ -236,9 +314,10 @@ async function DocumentList({
       local: localQaRendererEnabled(),
     });
   return (
-    <div className="transaction-flow-documents">
+    <div className={`transaction-flow-documents${inline ? " transaction-flow-documents--inline" : ""}`}>
       {documents.map((document) => (
-        <article key={document.id}>
+        <article data-hl={`doc:${document.id}`} key={document.id}>
+          {inline ? <b className="transaction-flow-documents__version">v{document.version}</b> : null}
           <span
             className="transaction-flow-documents__mark"
             aria-hidden="true"
@@ -266,7 +345,7 @@ async function DocumentList({
               {document.direction === "outbound" && document.type !== "contract" ? ` · versi ${document.version}` : ""}
             </strong>
             <small>{document.documentNo ?? document.originalName ?? "Tanpa nomor"}</small>
-            <span className="transaction-flow-documents__status">
+            <span className="transaction-flow-documents__status" hidden={inline && document.status === "ready"}>
               {document.status === "ready"
                 ? "Siap"
                 : document.status === "received"
@@ -275,7 +354,9 @@ async function DocumentList({
                     ? "Sedang dibuat"
                     : document.status === "needs_review"
                       ? "Perlu diperiksa"
-                      : document.status}
+                      : document.status === "cancelled"
+                        ? "Dibatalkan (arsip)"
+                        : document.status}
             </span>
             {document.status === "needs_review" ? (
               <div className="transaction-document-review" role="status">
@@ -302,25 +383,44 @@ async function DocumentList({
                   <input name="confirmed" required type="checkbox" value="yes" /> Saya sudah memeriksa status PDF;
                   lanjutkan permintaan yang sama, tanpa membuat versi baru.
                 </label>
-                <button type="submit">Periksa dan pulihkan PDF</button>
+                <SubmitButton>Periksa dan pulihkan PDF</SubmitButton>
               </form>
             ) : null}
           </div>
           <div className="transaction-flow-documents__actions">
             {document.storagePath ? (
-              <Link href={`/api/admin/transactions/${transaction.header.id}/documents/${document.id}`} target="_blank">
-                Lihat
-              </Link>
+              <DocumentViewerButton
+                href={`/api/admin/transactions/${transaction.header.id}/documents/${document.id}`}
+                kind={/\.(png|jpe?g)$/i.test(document.originalName ?? "") ? "image" : "pdf"}
+                subtitle={document.documentNo ?? document.originalName ?? undefined}
+                title={
+                  (documentLabels[document.type] ?? "Dokumen") +
+                  (document.direction === "outbound" && document.type !== "contract"
+                    ? ` · versi ${document.version}`
+                    : "")
+                }
+              />
             ) : null}
+            {(() => {
+              const reissue = canRetry ? reissueFor(transaction, document) : null;
+              return reissue ? (
+                <ReissueDocumentForm action={reissue.action} label="Terbitkan ulang PDF">
+                  {Object.entries(reissue.fields).map(([name, value]) => (
+                    <input key={name} name={name} type="hidden" value={value} />
+                  ))}
+                </ReissueDocumentForm>
+              ) : null;
+            })()}
             {document.type === "purchase_order" && (document.payload as { emailId?: string } | null)?.emailId ? (
               <Link href={`/admin/email?folder=inbox&email=${(document.payload as { emailId: string }).emailId}`}>
                 Lihat email
               </Link>
             ) : null}
             {document.storagePath &&
-            document.direction === "outbound" &&
+            (document.direction === "outbound" || (document.type === "purchase_order" && documentIsPdf(document))) &&
             document.type !== "contract" &&
             document.type !== "bast_signed" &&
+            document.status !== "cancelled" &&
             documentEmailAllowed(transaction, document) &&
             !["pending", "uncertain"].includes((document.payload as { sendState?: string } | null)?.sendState ?? "") ? (
               <TransactionEmailComposer
@@ -362,7 +462,7 @@ async function DocumentList({
                   transaction.header.ownerId &&
                   transaction.header.ownerId !== currentUser.id,
                 )}
-                templates={(document.type === "quotation"
+                templates={(document.type === "quotation" || document.type === "purchase_order"
                   ? quotationTemplates
                   : document.type.startsWith("invoice")
                     ? invoiceTemplates
@@ -373,8 +473,8 @@ async function DocumentList({
                   const variables = {
                     customerName: transaction.header.customerName,
                     transactionNo: transaction.header.referenceNo,
-                    documentName: documentLabels[document.type]?.toLowerCase() ?? "dokumen",
-                    senderName: currentUser?.name ?? "Tim Anugrah Plastik",
+                    documentName: emailDocumentNames[document.type] ?? "document",
+                    senderName: currentUser?.name ?? "Anugrah Plastik Team",
                   };
                   return {
                     ...template,
@@ -443,7 +543,11 @@ function QuoteStep({
       category: (document.payload as { category?: string } | null)?.category ?? "Lampiran",
     }));
   const hasReadyQuote = quotationDocuments.some((document) => document.status === "ready");
-  const hasInvoice = transaction.invoices.length > 0;
+  // Cancelled invoices stay as an archive but no longer lock the quotation.
+  const activeInvoices = transaction.invoices.filter((invoice) => invoice.status !== "cancelled");
+  const hasInvoice = activeInvoices.length > 0;
+  const hasProductionRows = transaction.batches.some((batch) => batch.status !== "cancelled");
+  const hasShipments = transaction.shipments.length > 0;
   const letterAddress = readQuotationLetter(transaction.header.quoteLetter, transaction.header.title).recipientAddress;
   const addressReady = Boolean(transaction.header.customerBillingAddress || letterAddress);
   const readinessId = `quotation-readiness-${transaction.header.id}`;
@@ -466,36 +570,75 @@ function QuoteStep({
           <span>{transaction.lines.length} item</span>
         </div>
         {transaction.lines.length ? (
-          <div className="transaction-flow-line-summary">
-            {transaction.lines.map((line) => (
-              <div key={line.id}>
-                <strong>{line.description}</strong>
-                <span>
-                  {number(line.quantity)} {line.unit} × {money(line.unitPrice)}
-                </span>
+          <>
+            <div className="grid-sheet-scroll">
+              <table className="grid-sheet" data-testid="quote-items-sheet">
+                <thead>
+                  <tr>
+                    <th aria-label="Nomor baris" className="grid-sheet__no" scope="col" />
+                    <th scope="col">Deskripsi</th>
+                    <th scope="col">Material</th>
+                    <th className="grid-sheet__num" scope="col">
+                      Qty
+                    </th>
+                    <th scope="col">Satuan</th>
+                    <th className="grid-sheet__num" scope="col">
+                      Harga satuan
+                    </th>
+                    <th scope="col">Diskon</th>
+                    <th scope="col">Pajak</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transaction.lines.map((line, index) => (
+                    // Lines are replaced on every quotation save, so they are keyed by position, not by id.
+                    <tr data-hl={`line:${index}`} key={line.id}>
+                      <td className="grid-sheet__no">{index + 1}</td>
+                      <td>{line.description}</td>
+                      <td>{line.materialName || line.materialLabel || "-"}</td>
+                      <td className="grid-sheet__num">{number(line.quantity)}</td>
+                      <td>{line.unit}</td>
+                      <td className="grid-sheet__num">{money(line.unitPrice)}</td>
+                      <td>
+                        {line.discountKind === "percent"
+                          ? `${number(line.discountValue)}%`
+                          : line.discountKind === "amount"
+                            ? money(line.discountValue)
+                            : "-"}
+                      </td>
+                      <td>
+                        {line.taxMethod && line.taxMethod !== "none" && line.taxMethod !== "legacy"
+                          ? `${number(line.taxRate)}%`
+                          : "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="transaction-flow-line-summary">
+              <div>
+                <strong>Total price</strong>
+                <span>{money(transaction.totals.quoteGross)}</span>
               </div>
-            ))}
-            <div>
-              <strong>Total price</strong>
-              <span>{money(transaction.totals.quoteGross)}</span>
+              <div>
+                <strong>Diskon</strong>
+                <span>−{money(transaction.totals.quoteDiscount)}</span>
+              </div>
+              <div className="transaction-flow-line-summary__total">
+                <strong>Nilai barang / jasa</strong>
+                <span>{money(transaction.totals.quoteSubtotal)}</span>
+              </div>
+              <div>
+                <strong>Pajak yang dipilih</strong>
+                <span>{money(transaction.totals.quoteTax)}</span>
+              </div>
+              <div className="transaction-flow-line-summary__total">
+                <strong>Total penawaran</strong>
+                <span>{money(transaction.totals.quotedAmount)}</span>
+              </div>
             </div>
-            <div>
-              <strong>Diskon</strong>
-              <span>−{money(transaction.totals.quoteDiscount)}</span>
-            </div>
-            <div className="transaction-flow-line-summary__total">
-              <strong>Nilai barang / jasa</strong>
-              <span>{money(transaction.totals.quoteSubtotal)}</span>
-            </div>
-            <div>
-              <strong>Pajak yang dipilih</strong>
-              <span>{money(transaction.totals.quoteTax)}</span>
-            </div>
-            <div className="transaction-flow-line-summary__total">
-              <strong>Total penawaran</strong>
-              <span>{money(transaction.totals.quotedAmount)}</span>
-            </div>
-          </div>
+          </>
         ) : (
           <p className="transaction-flow-empty">
             Belum ada rincian. Mulai dari nama barang atau jasa, jumlah, lalu harga.
@@ -507,9 +650,26 @@ function QuoteStep({
           </p>
         ) : null}
         {hasInvoice ? (
-          <p className="transaction-flow-warning">
-            Rincian penawaran dikunci setelah invoice dibuat agar arsip tagihan dan barang tetap cocok.
-          </p>
+          <div className="transaction-flow-warning" role="status">
+            <strong>Penawaran terkunci karena sudah ada invoice.</strong>
+            <p>
+              Untuk mengubah rincian penawaran, batalkan dulu invoice yang ada (
+              {activeInvoices.map((invoice) => invoice.invoiceNo).join(", ")}). Invoice yang dibatalkan tetap tersimpan
+              sebagai arsip dan nomornya tidak dipakai lagi.
+              {isAdmin ? "" : " Pembatalan hanya bisa dilakukan administrator."}
+            </p>
+            {hasProductionRows || hasShipments ? (
+              <p>
+                Setelah itu
+                {hasProductionRows ? " hapus baris di tabel produksi" : ""}
+                {hasProductionRows && hasShipments ? " dan" : ""}
+                {hasShipments ? " pastikan belum ada barang yang dikirim" : ""}, karena keduanya juga mengunci rincian.
+              </p>
+            ) : null}
+            <Link href={`/admin/transactions/${transaction.header.id}?step=payment`}>
+              Buka Invoice &amp; pembayaran
+            </Link>
+          </div>
         ) : (
           <details className="transaction-flow-details" id="quote-editor" open={!transaction.lines.length}>
             <summary>{transaction.lines.length ? "Ubah rincian penawaran" : "Isi rincian penawaran"}</summary>
@@ -584,6 +744,12 @@ function QuoteStep({
             />
           </div>
         ) : null}
+        {!hasInvoice ? (
+          <div className="transaction-document-blocker" role="note">
+            <span>Alamat sudah diperbaiki di Master Pelanggan? Ambil ulang sebelum membuat revisi PDF.</span>
+            <CustomerMasterRefreshButton transactionId={transaction.header.id} />
+          </div>
+        ) : null}
         {isAdmin ? (
           <p>
             <Link href={documentsHref}>Periksa kesiapan dokumen resmi</Link>
@@ -592,9 +758,9 @@ function QuoteStep({
         {!quoteNeedsReview ? (
           <form action={generateQuotation} className="transaction-flow-inline-action">
             <input name="transactionId" type="hidden" value={transaction.header.id} />
-            <button aria-describedby={readinessId} disabled={!readiness.ready} type="submit">
+            <SubmitButton aria-describedby={readinessId} disabled={!readiness.ready}>
               {quotationDocuments.length ? "Buat revisi PDF" : "Terbitkan PDF"}
-            </button>
+            </SubmitButton>
             <div aria-live="polite" id={readinessId}>
               {readiness.ready ? (
                 <small className="transaction-readiness-ready">Semua persyaratan PDF sudah lengkap.</small>
@@ -654,6 +820,27 @@ function OrderStep({ transaction, returnTo }: { transaction: Transaction; return
             hint="PDF atau foto hingga 10 MB. Dokumen hanya dapat dibuka oleh tim yang berwenang."
           />
         </details>
+        {!po.length ? (
+          <details className="transaction-flow-details">
+            <summary>Pelanggan tidak memakai PO</summary>
+            <form action={recordOrderWithoutPo} className="transaction-flow-form transaction-flow-form--note">
+              <input name="transactionId" type="hidden" value={transaction.header.id} />
+              <label>
+                Catatan pesanan
+                <textarea
+                  maxLength={500}
+                  minLength={5}
+                  name="note"
+                  placeholder="Mis. Pesanan dikonfirmasi lewat WhatsApp oleh Bpk. Andi, 10 November 2026."
+                  required
+                  rows={3}
+                />
+              </label>
+              <small>Cocok untuk pelanggan perorangan. Dokumen akan mencantumkan nomor PO &quot;TANPA PO&quot;.</small>
+              <SubmitButton>Lanjut tanpa PO</SubmitButton>
+            </form>
+          </details>
+        ) : null}
         {transaction.relatedEmails.length ? (
           <div className="transaction-flow-email-list">
             <strong>Email terkait pekerjaan ini</strong>
@@ -678,7 +865,7 @@ function OrderStep({ transaction, returnTo }: { transaction: Transaction; return
                       />{" "}
                       Email ini berisi PO pelanggan
                     </label>
-                    <button type="submit">{email.linkedTransactionId ? "Simpan sebagai PO" : "Tautkan email"}</button>
+                    <SubmitButton>{email.linkedTransactionId ? "Simpan sebagai PO" : "Tautkan email"}</SubmitButton>
                   </form>
                 ) : (
                   <span>PO sudah tercatat</span>
@@ -716,9 +903,15 @@ function PaymentStep({
   orderHref: string;
 }) {
   const paymentProofs = transaction.documents.filter((item) => item.type === "payment_proof");
+  const paymentExcessAmounts = paymentExcesses(transaction.invoices, transaction.entries);
   const invoiceDocuments = transaction.documents.filter(
     (item) => item.type === "invoice_dp" || item.type === "invoice_final",
   );
+  // PDFs sit in their invoice's row; only a PDF whose invoice link was lost is listed on its own.
+  const orphanInvoiceDocuments = invoiceDocuments.filter(
+    (document) => !transaction.invoices.some((invoice) => invoice.id === document.invoiceId),
+  );
+  const paymentEntries = transaction.entries.filter((item) => item.kind === "customer_payment");
   const taxDocuments = transaction.documents.filter((item) => item.type === "tax_invoice");
   const remainingToInvoice = Math.max(0, transaction.totals.quotedAmount - transaction.totals.invoiceAmount);
   const pendingInvoice = transaction.invoices.some((invoice) => invoice.status === "draft");
@@ -770,17 +963,78 @@ function PaymentStep({
         <p>
           Pilih tagihan uang muka (DP) atau tagihan akhir. Jumlah semua tagihan tidak boleh melebihi nilai penawaran.
         </p>
-        {transaction.invoices.map((invoice) => (
-          <div className="transaction-flow-row" key={invoice.id}>
-            <strong>{invoice.invoiceNo}</strong>
-            <span>
-              {invoice.kind === "dp" || invoice.kind === "deposit" ? "Uang muka (DP)" : "Tagihan akhir"} ·{" "}
-              {invoiceStatusLabel(invoice.status)}
-            </span>
-            <b>{money(invoice.amount)}</b>
-            <small>Jatuh tempo {date(invoice.dueAt)}</small>
+        {transaction.invoices.length ? (
+          <div className="grid-sheet-scroll">
+            <table className="grid-sheet grid-sheet--compact" data-testid="invoice-sheet">
+              <thead>
+                <tr>
+                  <th aria-label="Nomor baris" className="grid-sheet__no" scope="col" />
+                  <th scope="col">Invoice</th>
+                  <th className="grid-sheet__num" scope="col">
+                    Jumlah
+                  </th>
+                  <th scope="col">PDF</th>
+                  {isAdmin ? <th scope="col">Aksi</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {transaction.invoices.map((invoice, index) => {
+                  const cancelBlocker = isAdmin
+                    ? invoiceCancelBlocker(transaction.invoices, transaction.entries, invoice.id)
+                    : null;
+                  const rowDocuments = invoiceDocuments.filter((document) => document.invoiceId === invoice.id);
+                  return (
+                    <tr
+                      data-cancelled={invoice.status === "cancelled" || undefined}
+                      data-hl={`invoice:${invoice.id}`}
+                      key={invoice.id}
+                    >
+                      <td className="grid-sheet__no">{transaction.invoices.length - index}</td>
+                      <td>
+                        <strong className="grid-sheet__title">{invoice.invoiceNo}</strong>
+                        <small className="grid-sheet__sub">
+                          {invoice.kind === "dp" || invoice.kind === "deposit"
+                            ? "Uang muka (DP)"
+                            : invoice.kind === "settlement"
+                              ? "Pelunasan"
+                              : "Tagihan pengiriman"}{" "}
+                          · {invoiceStatusLabel(invoice.status)} · jatuh tempo {date(invoice.dueAt)}
+                        </small>
+                      </td>
+                      <td className="grid-sheet__num">{money(invoice.amount)}</td>
+                      <td className="grid-sheet__docs">
+                        {rowDocuments.length ? (
+                          <DocumentList canRetry={isAdmin} documents={rowDocuments} inline transaction={transaction} />
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                      {isAdmin ? (
+                        <td>
+                          {invoice.status !== "cancelled" ? (
+                            <CancelWithReason
+                              action={cancelInvoice}
+                              blocker={cancelBlocker}
+                              confirmLabel="Ya, batalkan invoice"
+                              description="PDF-nya tetap tersimpan sebagai arsip dan nomornya tidak dipakai lagi. Setelah semua invoice dibatalkan, rincian penawaran bisa diubah."
+                              placeholder="Contoh: jumlah DP salah"
+                              summary="Batalkan"
+                              title={`Batalkan invoice ${invoice.invoiceNo}?`}
+                            >
+                              <input name="invoiceId" type="hidden" value={invoice.id} />
+                            </CancelWithReason>
+                          ) : (
+                            "-"
+                          )}
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        ))}
+        ) : null}
         {pendingInvoice ? (
           <p className="transaction-flow-warning">
             Ada invoice yang belum selesai dibuat. Periksa dokumennya sebelum membuat tagihan lain.
@@ -855,7 +1109,9 @@ function PaymentStep({
             />
           </details>
         ) : null}
-        <DocumentList canRetry={isAdmin} documents={invoiceDocuments} transaction={transaction} />
+        {orphanInvoiceDocuments.length ? (
+          <DocumentList canRetry={isAdmin} documents={orphanInvoiceDocuments} transaction={transaction} />
+        ) : null}
       </section>
       <section className="transaction-flow-card" id="transaction-payment-review">
         <div className="transaction-flow-card__head">
@@ -864,59 +1120,109 @@ function PaymentStep({
             <h3>Catat konfirmasi pelanggan</h3>
           </div>
         </div>
-        <p>Catatan dari sales belum dihitung sebagai uang diterima sampai administrator memeriksanya.</p>
-        <details className="transaction-flow-details">
-          <summary>Unggah bukti transfer</summary>
-          <TransactionDocumentUpload
-            transactionId={transaction.header.id}
-            type="payment_proof"
-            label="Bukti pembayaran"
-            hint="Simpan PDF atau foto bukti transfer sebelum mencatat pembayaran."
-          />
-        </details>
-        <form action={recordTransactionPayment} className="transaction-flow-form">
-          <input name="transactionId" type="hidden" value={transaction.header.id} />
-          <input name="operationKey" type="hidden" value={randomUUID()} />
-          <label>
-            Jumlah yang dikonfirmasi (Rp)
-            <UncontrolledRupiahInput name="amount" required placeholder="Rp 0" />
-          </label>
-          <label>
-            Bukti transfer
-            <select defaultValue="" name="proofDocumentId">
-              <option value="">Belum ada bukti</option>
-              {paymentProofs.map((proof) => (
-                <option key={proof.id} value={proof.id}>
-                  {proof.originalName ?? proof.documentNo ?? "Bukti pembayaran"}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Referensi atau catatan
-            <input maxLength={160} name="reference" placeholder="Nomor transfer atau penjelasan singkat" />
-          </label>
-          <button type="submit">Catat untuk diperiksa</button>
-        </form>
-        <div className="transaction-flow-list">
-          {transaction.entries
-            .filter((item) => item.kind === "customer_payment")
-            .map((entry) => (
-              <div className="transaction-flow-row" key={entry.id}>
-                <strong>{money(entry.amount)}</strong>
-                <span>{entry.status === "verified" ? "Sudah diperiksa" : "Menunggu pemeriksaan"}</span>
-                <small>
-                  {entry.reference ?? "Tanpa referensi"} · {date(entry.occurredAt)}
-                </small>
-                {entry.status === "unverified" && isAdmin ? (
-                  <form action={verifyTransactionPayment}>
-                    <input name="entryId" type="hidden" value={entry.id} />
-                    <button type="submit">Verifikasi pembayaran</button>
-                  </form>
-                ) : null}
-              </div>
-            ))}
-        </div>
+        <p>
+          {isAdmin
+            ? "Pembayaran yang Anda catat langsung terkonfirmasi dan dihitung sebagai uang diterima."
+            : "Catatan dari sales belum dihitung sebagai uang diterima sampai administrator memeriksanya."}
+        </p>
+        <TransactionPaymentForm
+          autoConfirm={isAdmin}
+          suggestion={suggestedPayment(transaction.invoices, transaction.entries)}
+          outstanding={outstandingPayment(transaction.invoices, transaction.entries)}
+          transactionId={transaction.header.id}
+        />
+        {paymentEntries.length ? (
+          <div className="grid-sheet-scroll">
+            <table className="grid-sheet grid-sheet--compact" data-testid="payment-sheet">
+              <thead>
+                <tr>
+                  <th aria-label="Nomor baris" className="grid-sheet__no" scope="col" />
+                  <th className="grid-sheet__num" scope="col">
+                    Jumlah
+                  </th>
+                  <th scope="col">Keterangan</th>
+                  <th scope="col">Bukti</th>
+                  {isAdmin ? <th scope="col">Aksi</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {paymentEntries.map((entry, index) => {
+                  const proof = paymentProofs.find((item) => item.id === entry.proofDocumentId && item.storagePath);
+                  const excess = paymentExcessAmounts[entry.id];
+                  const voided = entry.status === "voided";
+                  return (
+                    <tr data-cancelled={voided || undefined} data-hl={`payment:${entry.id}`} key={entry.id}>
+                      <td className="grid-sheet__no">{paymentEntries.length - index}</td>
+                      <td className="grid-sheet__num">
+                        <span data-voided={voided || undefined}>{money(entry.amount)}</span>
+                      </td>
+                      <td>
+                        <strong className="grid-sheet__title">
+                          {entry.status === "verified"
+                            ? "Sudah diperiksa"
+                            : voided
+                              ? "Dibatalkan"
+                              : "Menunggu pemeriksaan"}
+                        </strong>
+                        <small className="grid-sheet__sub">
+                          {date(entry.occurredAt)}
+                          {entry.reference ? ` · ${entry.reference}` : ""}
+                        </small>
+                        {voided && entry.notes ? (
+                          <small className="grid-sheet__sub">Alasan: {entry.notes}</small>
+                        ) : null}
+                        {!voided && excess ? (
+                          <span
+                            className="grid-sheet__flag"
+                            title="Periksa bukti transfer sebelum dikonfirmasi atau catat sebagai lebih bayar."
+                          >
+                            Melebihi total tagihan {money(excess)}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>
+                        {proof ? (
+                          <DocumentViewerButton
+                            href={`/api/admin/transactions/${transaction.header.id}/documents/${proof.id}`}
+                            kind={/\.(png|jpe?g)$/i.test(proof.originalName ?? "") ? "image" : "pdf"}
+                            subtitle={proof.originalName ?? proof.documentNo ?? undefined}
+                            title={`Bukti transfer · ${money(entry.amount)}`}
+                          />
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                      {isAdmin ? (
+                        <td>
+                          {entry.status === "unverified" ? (
+                            <form action={verifyTransactionPayment}>
+                              <input name="entryId" type="hidden" value={entry.id} />
+                              <SubmitButton className="grid-sheet__action">Verifikasi</SubmitButton>
+                            </form>
+                          ) : null}
+                          {!voided &&
+                          transaction.header.fulfilmentStatus !== "completed" &&
+                          transaction.header.commercialStatus !== "cancelled" ? (
+                            <CancelWithReason
+                              action={voidTransactionPayment}
+                              confirmLabel="Ya, batalkan pembayaran"
+                              description="Pembayaran ini tidak lagi dihitung sebagai uang diterima. Catatannya tetap tersimpan beserta alasan. Pakai ini bila nominalnya salah atau tercatat dua kali."
+                              placeholder="Contoh: tercatat dua kali"
+                              summary="Batalkan"
+                              title={`Batalkan pembayaran ${money(entry.amount)}?`}
+                            >
+                              <input name="entryId" type="hidden" value={entry.id} />
+                            </CancelWithReason>
+                          ) : null}
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </section>
       {isAdmin ? (
         <section className="transaction-flow-card">
@@ -944,177 +1250,177 @@ function PaymentStep({
 }
 
 function ProductionStep({ transaction, isAdmin }: { transaction: Transaction; isAdmin: boolean }) {
-  const released = transaction.header.fulfilmentStatus !== "not_released";
   const productionStatus = transactionStepStates(transaction, transaction.workspace).production;
-  const checks = [
-    { id: "customer", label: "Pelanggan tercatat", ready: Boolean(transaction.header.customerName) },
-    {
-      id: "quote",
-      label: "Barang dan nilai penawaran ada",
-      ready: transaction.lines.length > 0 && transaction.totals.quotedAmount > 0,
-    },
-    { id: "target", label: "Target pekerjaan ditentukan", ready: Boolean(transaction.header.dueAt) },
-    { id: "invoice", label: "Tagihan sudah diterbitkan", ready: transaction.totals.invoiceAmount > 0 },
-    { id: "payment", label: "Pembayaran sudah diperiksa", ready: transaction.totals.receivedAmount > 0 },
-  ];
-  const incomplete = checks.some((check) => !check.ready);
+  const closed =
+    transaction.header.fulfilmentStatus === "completed" || transaction.header.commercialStatus === "cancelled";
+  const editable = isAdmin && !closed;
+  const lineOrder = new Map(transaction.lines.map((line, index) => [line.id, index]));
+  const rows = transaction.batches
+    .filter((batch) => batch.status !== "cancelled")
+    .sort(
+      (a, b) =>
+        (lineOrder.get(a.transactionLineId ?? "") ?? Number.MAX_SAFE_INTEGER) -
+          (lineOrder.get(b.transactionLineId ?? "") ?? Number.MAX_SAFE_INTEGER) ||
+        a.createdAt.getTime() - b.createdAt.getTime(),
+    );
+  const missingLines = transaction.lines.filter(
+    (line) => !rows.some((row) => row.kind === "production" && row.transactionLineId === line.id),
+  );
   return (
     <div className="transaction-flow-stack">
-      <section className="transaction-flow-card">
-        <div className="transaction-flow-card__head">
-          <div>
-            <span className="eyebrow">01 · Pemeriksaan</span>
-            <h3>Lepaskan ke produksi</h3>
-          </div>
-          <span>{released ? "Sudah dilepas" : "Belum dilepas"}</span>
-        </div>
-        <p>Administrator dapat melanjutkan walaupun ada data yang belum lengkap, tetapi wajib mencatat alasannya.</p>
-        <ul className="transaction-flow-checklist">
-          {checks.map((check) => (
-            <li key={check.id}>
-              <span aria-hidden="true">{check.ready ? "✓" : "!"}</span>
-              <div className={styles.checklistLabel}>{check.label}</div>
-              <strong>{check.ready ? "Siap" : "Belum lengkap"}</strong>
-              {check.id === "target" ? (
-                <div className={styles.checklistDetail}>
-                  {check.ready ? (
-                    <small>Tanggal target: {date(transaction.header.dueAt)}</small>
-                  ) : (
-                    <>
-                      <small>Tanggal target pekerjaan belum diisi.</small>
-                      {transaction.header.fulfilmentStatus !== "completed" ? (
-                        <a href="#production-target">Isi tanggal target</a>
-                      ) : (
-                        <small>Transaksi sudah ditutup; hubungi Admin bila perlu koreksi.</small>
-                      )}
-                    </>
-                  )}
-                </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-        {!transaction.header.dueAt && transaction.header.fulfilmentStatus !== "completed" ? (
-          <form action={saveProductionTargetDate} className={styles.productionTargetForm} id="production-target">
-            <input name="transactionId" type="hidden" value={transaction.header.id} />
-            <label htmlFor="production-target-date">Tanggal target pekerjaan</label>
-            <div className={styles.productionTargetControls}>
-              <input
-                aria-describedby="production-target-hint"
-                id="production-target-date"
-                name="targetDate"
-                required
-                type="date"
-              />
-              <button type="submit">Simpan tanggal</button>
-            </div>
-            <small id="production-target-hint">
-              Tanggal ini untuk jadwal produksi. Invoice dan PDF yang sudah terbit tidak berubah.
-            </small>
-          </form>
-        ) : null}
-        {isAdmin && !released ? (
-          <form action={releaseProduction} className="transaction-flow-form">
-            <input name="transactionId" type="hidden" value={transaction.header.id} />
-            {incomplete ? (
-              <label>
-                Alasan tetap melanjutkan
-                <textarea
-                  minLength={8}
-                  name="reason"
-                  placeholder="Contoh: Sampel perlu dibuat sebelum DP diterima."
-                  required
-                  rows={3}
-                />
-              </label>
-            ) : null}
-            <button type="submit">Lepaskan ke produksi</button>
-          </form>
-        ) : null}
-      </section>
-      {released && productionStatus.kind !== "complete" ? (
+      {productionStatus.kind !== "complete" && rows.length ? (
         <p className="transaction-production-guidance" role="status">
-          {productionStatus.label}. <a href="#production-batches">Periksa batch dan jumlah yang belum selesai</a>.
+          {productionStatus.label}.
         </p>
       ) : null}
-      <section className="transaction-flow-card" id="production-batches">
+      <section className="transaction-flow-card" id="production-table">
         <div className="transaction-flow-card__head">
           <div>
-            <span className="eyebrow">02 · Pekerjaan produksi</span>
-            <h3>Sampel dan batch</h3>
+            <span className="eyebrow">Produksi</span>
+            <h3>Tabel produksi</h3>
           </div>
+          <span>{productionStatus.label}</span>
         </div>
-        {transaction.batches.map((batch) => (
-          <div className="transaction-flow-row" key={batch.id}>
-            <strong>{batch.batchNo}</strong>
-            <span>
-              {batch.kind === "sample" ? "Sampel" : "Produksi"} ·{" "}
-              {batch.status === "completed"
-                ? "Selesai"
-                : batch.status === "cancelled"
-                  ? "Dibatalkan"
-                  : batch.status === "in_progress"
-                    ? "Berjalan"
-                    : "Direncanakan"}
-            </span>
-            <small>
-              {transaction.lines.find((line) => line.id === batch.transactionLineId)?.description ??
-                "Item belum ditautkan"}
-              {" · "}Rencana {number(batch.plannedQuantity)} · selesai {number(batch.completedQuantity)}
-            </small>
-            {isAdmin && !batch.transactionLineId && transaction.lines.length > 1 ? (
-              <form action={mapProductionBatchToLine} className={styles.batchCompleteForm}>
-                <input name="batchId" type="hidden" value={batch.id} />
-                <label className={styles.batchCompleteField}>
-                  Item penawaran untuk batch lama
-                  <select defaultValue="" name="lineId" required>
-                    <option disabled value="">
-                      Pilih item yang dikerjakan
-                    </option>
-                    {transaction.lines.map((line) => (
-                      <option key={line.id} value={line.id}>
-                        {line.description}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="submit">Tautkan item</button>
-              </form>
-            ) : null}
-            {isAdmin && batch.status !== "completed" ? (
-              <form
-                action={completeProductionBatch}
-                className={styles.batchCompleteForm}
-                data-testid="batch-complete-form"
-              >
-                <input name="batchId" type="hidden" value={batch.id} />
-                <label className={styles.batchCompleteField}>
-                  Jumlah selesai
-                  <input
-                    className={styles.batchCompleteInput}
-                    inputMode="decimal"
-                    max={Number(batch.plannedQuantity ?? 0)}
-                    min="0.001"
-                    name="completedQuantity"
-                    placeholder="0"
-                    required
-                    step="0.001"
-                    type="number"
-                  />
-                </label>
-                <button type="submit">Tandai selesai</button>
-              </form>
-            ) : null}
+        <p>
+          Barang otomatis diambil dari penawaran dengan jumlah yang sama. Ubah jumlah bila perlu, isi hasil produksi,
+          lalu tekan ✓ saat selesai.
+        </p>
+        {editable && rows.length && missingLines.length ? (
+          <form action={pullProductionRowsFromQuotation} className="transaction-flow-inline-action">
+            <input name="transactionId" type="hidden" value={transaction.header.id} />
+            <SubmitButton>Tambah {missingLines.length} item baru dari penawaran</SubmitButton>
+          </form>
+        ) : null}
+        {rows.length ? (
+          <div className={`${styles.sheetScroll} grid-sheet-scroll`}>
+            <table className={`${styles.sheetTable} grid-sheet`} data-testid="production-table">
+              <thead>
+                <tr>
+                  <th aria-label="Nomor baris" className="grid-sheet__no" scope="col" />
+                  <th scope="col">Deskripsi</th>
+                  <th scope="col">Material</th>
+                  <th scope="col">Qty</th>
+                  <th scope="col">Satuan</th>
+                  <th scope="col">Selesai</th>
+                  <th scope="col">Hasil produksi</th>
+                  {editable ? <th scope="col">Aksi</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, rowIndex) => {
+                  const line = transaction.lines.find((item) => item.id === row.transactionLineId);
+                  const formId = `production-row-${row.id}`;
+                  const done = row.status === "completed";
+                  return (
+                    <tr data-done={done} data-hl={`production:${row.id}`} key={row.id}>
+                      <td className="grid-sheet__no">{rowIndex + 1}</td>
+                      <td>
+                        {line?.description ?? "Item belum ditautkan"}
+                        {row.kind === "sample" ? <small className={styles.sheetTag}>Sampel</small> : null}
+                      </td>
+                      <td>{line?.materialName || line?.materialLabel || "-"}</td>
+                      <td>
+                        {editable ? (
+                          <input
+                            aria-label={`Jumlah ${line?.description ?? row.batchNo}`}
+                            className={styles.sheetInput}
+                            defaultValue={Number(row.plannedQuantity ?? 0) || ""}
+                            form={formId}
+                            inputMode="decimal"
+                            min="0.001"
+                            name="quantity"
+                            required
+                            step="0.001"
+                            type="number"
+                          />
+                        ) : (
+                          number(row.plannedQuantity)
+                        )}
+                      </td>
+                      <td>{line?.unit ?? "-"}</td>
+                      <td>
+                        {editable ? (
+                          <form action={toggleProductionDone}>
+                            <input name="rowId" type="hidden" value={row.id} />
+                            <SubmitButton
+                              aria-label={done ? "Tandai belum selesai" : "Tandai selesai"}
+                              aria-pressed={done}
+                              className={`${styles.sheetToggle} grid-sheet__toggle`}
+                              data-done={done}
+                            >
+                              {done ? "✓" : "✗"}
+                            </SubmitButton>
+                          </form>
+                        ) : (
+                          <span aria-label={done ? "Selesai" : "Belum selesai"}>{done ? "✓" : "✗"}</span>
+                        )}
+                      </td>
+                      <td>
+                        {editable ? (
+                          <input
+                            aria-label={`Hasil produksi ${line?.description ?? row.batchNo}`}
+                            className={styles.sheetInput}
+                            defaultValue={row.resultNote ?? ""}
+                            form={formId}
+                            maxLength={500}
+                            name="resultNote"
+                            placeholder="Mis. 4.980 pcs baik, 20 reject"
+                          />
+                        ) : (
+                          row.resultNote || "-"
+                        )}
+                      </td>
+                      {editable ? (
+                        <td className={styles.sheetActions}>
+                          <form action={saveProductionRow} id={formId}>
+                            <input name="rowId" type="hidden" value={row.id} />
+                            <SubmitButton className="grid-sheet__action">Simpan</SubmitButton>
+                          </form>
+                          <details className={`${styles.sheetDelete} grid-sheet__delete`}>
+                            <summary className="grid-sheet__action grid-sheet__action--danger">Hapus</summary>
+                            <form action={deleteProductionRow}>
+                              <input name="rowId" type="hidden" value={row.id} />
+                              <SubmitButton className="grid-sheet__confirm">Ya, hapus baris</SubmitButton>
+                            </form>
+                          </details>
+                          {!row.transactionLineId && transaction.lines.length > 1 ? (
+                            <form action={mapProductionBatchToLine}>
+                              <input name="batchId" type="hidden" value={row.id} />
+                              <select aria-label="Item penawaran" defaultValue="" name="lineId" required>
+                                <option disabled value="">
+                                  Tautkan ke item
+                                </option>
+                                {transaction.lines.map((item) => (
+                                  <option key={item.id} value={item.id}>
+                                    {item.description}
+                                  </option>
+                                ))}
+                              </select>
+                              <SubmitButton>Tautkan</SubmitButton>
+                            </form>
+                          ) : null}
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        ))}
-        {!transaction.batches.length ? <p className="transaction-flow-empty">Belum ada sampel atau batch.</p> : null}
-        {isAdmin && released ? (
+        ) : (
+          <p className="transaction-flow-empty">
+            {transaction.lines.length
+              ? "Tabel produksi kosong. Gunakan Tambah baris untuk mengisinya."
+              : "Simpan rincian penawaran terlebih dahulu."}
+          </p>
+        )}
+        {editable && transaction.lines.length ? (
           <details className="transaction-flow-details">
-            <summary>Catat sampel atau batch baru</summary>
-            <form action={createProductionBatch} className="transaction-flow-form">
+            <summary>Tambah baris</summary>
+            <form action={addProductionRow} className="transaction-flow-form">
               <input name="transactionId" type="hidden" value={transaction.header.id} />
               <label>
-                Barang atau jasa
+                Barang
                 <select
                   defaultValue={transaction.lines.length === 1 ? transaction.lines[0].id : ""}
                   name="lineId"
@@ -1131,17 +1437,10 @@ function ProductionStep({ transaction, isAdmin }: { transaction: Transaction; is
                 </select>
               </label>
               <label>
-                Jenis pekerjaan
-                <select name="kind">
-                  <option value="sample">Sampel</option>
-                  <option value="production">Produksi</option>
-                </select>
+                Jumlah
+                <input inputMode="decimal" min="0.001" name="quantity" required step="0.001" type="number" />
               </label>
-              <label>
-                Jumlah rencana
-                <input min="0.001" name="plannedQuantity" required step="0.001" type="number" />
-              </label>
-              <button type="submit">Simpan rencana</button>
+              <SubmitButton>Tambah baris</SubmitButton>
             </form>
           </details>
         ) : null}
@@ -1155,11 +1454,15 @@ function DeliveryStep({
   isAdmin,
   templateReady,
   documentsHref,
+  suggestedDeliveryNo,
+  companyName,
 }: {
   transaction: Transaction;
   isAdmin: boolean;
   templateReady: boolean;
   documentsHref: string;
+  suggestedDeliveryNo: string;
+  companyName: string;
 }) {
   const allocations = transaction.shipmentItems.map((item) => ({
     lineId: item.lineId,
@@ -1172,9 +1475,18 @@ function DeliveryStep({
   const shipmentLines = transaction.lines.map((line) => ({
     id: line.id,
     description: line.description,
+    material: line.materialLabel || line.materialName || "",
     unit: line.unit,
     remaining: available.get(line.id) ?? 0,
   }));
+  const savedLetter = quotationLetterSchema.safeParse(transaction.header.quoteLetter);
+  const quotationRecipient =
+    savedLetter.success && savedLetter.data.recipientAddress
+      ? {
+          name: savedLetter.data.recipientPic || transaction.header.customerName,
+          address: savedLetter.data.recipientAddress,
+        }
+      : null;
   return (
     <div className="transaction-flow-stack">
       <section className="transaction-flow-card">
@@ -1184,8 +1496,10 @@ function DeliveryStep({
             <h3>Siapkan pengiriman</h3>
           </div>
         </div>
-        {transaction.header.fulfilmentStatus === "not_released" ? (
-          <p className="transaction-flow-empty">Pekerjaan perlu dilepas ke produksi sebelum pengiriman disiapkan.</p>
+        {!transaction.batches.some((batch) => batch.kind === "production" && batch.status === "completed") ? (
+          <p className="transaction-flow-empty">
+            Tandai baris produksi yang sudah selesai sebelum pengiriman disiapkan.
+          </p>
         ) : (
           <TransactionShipmentForm
             key={`new-${transaction.shipments.length}`}
@@ -1194,6 +1508,9 @@ function DeliveryStep({
             customerName={transaction.header.customerName}
             customerAddress={transaction.header.customerAddress ?? ""}
             customerSnapshot={transaction.header.customerSnapshot as TransactionCustomerSnapshot | null}
+            quotationRecipient={quotationRecipient}
+            suggestedDeliveryNo={suggestedDeliveryNo}
+            defaultSenderName={companyName}
           />
         )}
       </section>
@@ -1225,7 +1542,7 @@ function DeliveryStep({
               shipment.status === "planned" &&
               (!document || (Boolean(shipment.deliveryNo) && document.status === "ready"));
             return (
-              <article className="transaction-flow-shipment" key={shipment.id}>
+              <article className="transaction-flow-shipment" data-hl={`shipment:${shipment.id}`} key={shipment.id}>
                 <div>
                   <strong>{shipment.deliveryNo ?? shipment.shipmentNo}</strong>
                   <span>
@@ -1243,7 +1560,7 @@ function DeliveryStep({
                 </div>
                 {mayRevise ? (
                   <details className="transaction-flow-details">
-                    <summary>{document ? "Koreksi sebelum barang dikirim" : "Ubah rencana pengiriman"}</summary>
+                    <summary>{document ? "Koreksi sebelum barang dikirim" : "Ubah pengiriman"}</summary>
                     <p>
                       Jika PDF sudah dibuat, koreksi akan menyimpan PDF lama sebagai arsip. Buat versi baru sebelum
                       menandai barang dikirim.
@@ -1261,7 +1578,10 @@ function DeliveryStep({
                       customerName={shipment.recipientName ?? transaction.header.customerName}
                       customerAddress={shipment.deliveryAddress ?? transaction.header.customerAddress ?? ""}
                       customerSnapshot={transaction.header.customerSnapshot as TransactionCustomerSnapshot | null}
-                      initialPlannedShipAt={shipment.plannedShipAt}
+                      quotationRecipient={quotationRecipient}
+                      initialShipDate={shipment.plannedShipAt}
+                      initialDeliveryNo={shipment.deliveryNo ?? ""}
+                      suggestedDeliveryNo={suggestedDeliveryNo}
                       initialDetails={readDeliveryDetails(shipment.deliveryDetails)}
                       initialItems={currentItems.map((item) => ({
                         lineId: item.lineId,
@@ -1282,9 +1602,9 @@ function DeliveryStep({
                 {shipment.status === "planned" && !document && !documentRevisionBlocker(versions[0]?.status) ? (
                   <form action={generateDeliveryNote}>
                     <input name="shipmentId" type="hidden" value={shipment.id} />
-                    <button disabled={!templateReady} type="submit">
+                    <SubmitButton disabled={!templateReady}>
                       {versions.length ? "Buat revisi PDF" : "Terbitkan PDF"}
-                    </button>
+                    </SubmitButton>
                     {!templateReady ? (
                       <small>
                         Template Surat Jalan belum aktif. Selesaikan di Dokumen resmi; rencana tetap tersimpan.
@@ -1300,7 +1620,7 @@ function DeliveryStep({
                 {shipment.status === "planned" && document?.status === "ready" ? (
                   <form action={markShipmentSent}>
                     <input name="shipmentId" type="hidden" value={shipment.id} />
-                    <button type="submit">Tandai barang dikirim</button>
+                    <SubmitButton>Tandai barang dikirim</SubmitButton>
                   </form>
                 ) : null}
               </article>
@@ -1405,7 +1725,7 @@ function HandoverStep({
                   items: shipmentItems.map((item) => ({ lineId: item.lineId, accepted: item.quantity })),
                 };
           return (
-            <article className="transaction-flow-shipment" key={shipment.id}>
+            <article className="transaction-flow-shipment" data-hl={`shipment:${shipment.id}`} key={shipment.id}>
               <div>
                 <strong>{shipment.shipmentNo}</strong>
                 <span>
@@ -1443,15 +1763,17 @@ function HandoverStep({
                     />
                   ) : null}
                   {shipment.bastDocumentId ? (
-                    <Link
+                    <DocumentViewerButton
                       href={`/api/admin/transactions/${transaction.header.id}/documents/${shipment.bastDocumentId}`}
-                      target="_blank"
-                    >
-                      Lihat STB bertanda tangan
-                      {currentProof?.payload && (currentProof.payload as { source?: string }).source === "external"
-                        ? " (dokumen eksternal)"
-                        : ""}
-                    </Link>
+                      kind={/\.(png|jpe?g)$/i.test(currentProof?.originalName ?? "") ? "image" : "pdf"}
+                      label="Lihat STB bertanda tangan"
+                      subtitle={
+                        currentProof?.payload && (currentProof.payload as { source?: string }).source === "external"
+                          ? "Dokumen eksternal"
+                          : (currentProof?.documentNo ?? undefined)
+                      }
+                      title="STB bertanda tangan"
+                    />
                   ) : null}
                 </>
               ) : null}
@@ -1504,7 +1826,7 @@ function HandoverStep({
                     </label>
                   </>
                 ) : null}
-                <button type="submit">{readyToClose ? "Tutup transaksi" : "Tutup sebagai pengecualian"}</button>
+                <SubmitButton>{readyToClose ? "Tutup transaksi" : "Tutup sebagai pengecualian"}</SubmitButton>
               </form>
             </>
           )}
@@ -1523,13 +1845,17 @@ export default async function TransactionDetailPage({
 }) {
   const user = await requireOperationsAccess();
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const [transaction, ...activeTemplates] = await Promise.all([
+  const [loadedTransaction, ...activeTemplates] = await Promise.all([
     getTransactionDetail(id),
     ...(["quotation", "invoice", "delivery", "handover"] as DocumentTemplateKind[]).map((kind) =>
       getActiveDocumentTemplate(kind),
     ),
   ]);
-  if (!transaction) notFound();
+  if (!loadedTransaction) notFound();
+  let transaction = loadedTransaction;
+  const suggestedDeliveryNo = await suggestedDeliveryNumber();
+  // The company named on official documents; it is the default sender of a new delivery order.
+  const companyName = (await getInvoiceIssuer())?.legalName?.trim() || "Anugrah Plastik";
   const deletionImpact = user.role === "admin" ? await getTransactionDeletionImpact(id) : null;
   const suggested = latestStep(transaction);
   const requested =
@@ -1542,6 +1868,22 @@ export default async function TransactionDetailPage({
           ? "quote"
           : suggested);
   const active: Step = steps.some((step) => step.id === requested) ? (requested as Step) : suggested;
+  // Production always comes from the quotation, so an empty table is filled as soon as an administrator opens it.
+  if (
+    active === "production" &&
+    user.role === "admin" &&
+    !transaction.batches.some((batch) => batch.status !== "cancelled") &&
+    transaction.lines.length &&
+    transaction.header.fulfilmentStatus !== "completed" &&
+    transaction.header.commercialStatus !== "cancelled" &&
+    !transaction.header.archivedAt
+  ) {
+    try {
+      if (await autofillProductionRows(id)) transaction = (await getTransactionDetail(id)) ?? transaction;
+    } catch {
+      // The manual button below still works if the automatic fill could not run.
+    }
+  }
   const quoteReadiness = active === "quote" ? await quotationDocumentReadiness(id) : null;
   const returnTo = query.returnTo?.startsWith("/admin/transactions?") ? query.returnTo : "/admin/transactions";
   const stepStates = transactionStepStates(transaction, transaction.workspace);
@@ -1573,6 +1915,12 @@ export default async function TransactionDetailPage({
     "invoice-template-unavailable": "Template invoice DocGen belum disiapkan.",
     "invoice-check": "Invoice belum siap. Periksa DocGen sebelum mencoba lagi.",
     "invoice-ready": "Invoice siap ditinjau dan dikirim.",
+    "invoice-reissued":
+      "PDF invoice diterbitkan ulang dengan template terbaru. Versi lama tetap tersimpan sebagai arsip.",
+    "invoice-reissue-legacy":
+      "Invoice ini dibuat dengan format lama sehingga tidak bisa dicetak ulang otomatis. Buat tagihan baru bila perlu.",
+    "invoice-reissue-unavailable":
+      "PDF invoice ini tidak dapat diterbitkan ulang (belum terbit atau sudah dibatalkan).",
     "delivery-template-unavailable":
       "Template surat jalan baru belum terverifikasi di DocGen. Rencana tetap tersimpan.",
     "delivery-check": "Surat jalan belum siap. Periksa DocGen sebelum mencoba lagi.",
@@ -1584,6 +1932,14 @@ export default async function TransactionDetailPage({
     "handover-pending-review": "PDF STB sebelumnya belum selesai. Periksa proses yang sama sebelum membuat revisi.",
     "document-ready": "Dokumen siap ditinjau.",
     "email-linked": "Email ditautkan ke transaksi ini.",
+    "po-note-saved": "Pesanan tanpa PO dicatat. Lanjutkan ke tagihan.",
+    "production-pulled": "Barang dari penawaran sudah masuk ke tabel produksi.",
+    "production-up-to-date": "Semua barang penawaran sudah ada di tabel produksi.",
+    "production-saved": "Baris produksi disimpan.",
+    "production-done": "Baris produksi ditandai selesai.",
+    "production-reopened": "Baris produksi ditandai belum selesai.",
+    "production-deleted": "Baris produksi dihapus dari tabel.",
+    "po-note-invalid": "Tulis catatan pesanan minimal 5 karakter.",
     "batch-created": "Rencana sampel atau batch tersimpan.",
     "batch-completed": "Jumlah selesai dicatat.",
     "batch-mapped": "Batch lama sudah ditautkan ke item penawaran. Stok kirim dihitung ulang.",
@@ -1600,6 +1956,7 @@ export default async function TransactionDetailPage({
 
   return (
     <section className={`transaction-flow-page ${styles.detail}`}>
+      <TransactionChangeHighlight />
       <TransactionActionFeedback
         message={query.notice ? notices[query.notice] : undefined}
         notice={query.notice}
@@ -1797,7 +2154,9 @@ export default async function TransactionDetailPage({
               ) : null}
               {active === "delivery" ? (
                 <DeliveryStep
+                  companyName={companyName}
                   documentsHref={documentsHref}
+                  suggestedDeliveryNo={suggestedDeliveryNo}
                   isAdmin={user.role === "admin"}
                   templateReady={templateReady.delivery}
                   transaction={transaction}

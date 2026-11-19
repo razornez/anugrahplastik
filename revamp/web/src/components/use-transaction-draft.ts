@@ -24,6 +24,7 @@ export function useTransactionDraft<T>({
   const initialJson = useMemo(() => JSON.stringify(initial), [initial]);
   const restoreRef = useRef(restore);
   const clearedAfterSave = useRef(false);
+  const hydratedOnce = useRef(false);
   const [hydrated, setHydrated] = useState(false);
   const [restored, setRestored] = useState(false);
 
@@ -48,10 +49,13 @@ export function useTransactionDraft<T>({
     }
     queueMicrotask(() => {
       if (cancelled) return;
-      if (draft) {
+      // Only the first load restores a stored draft. Later runs follow a save that refreshed the
+      // saved values; whatever is on screen is already the newest text, so nothing is "restored".
+      if (draft && !hydratedOnce.current) {
         restoreRef.current(draft);
         setRestored(true);
-      }
+      } else if (!draft) setRestored(false);
+      hydratedOnce.current = true;
       setHydrated(true);
     });
     return () => {

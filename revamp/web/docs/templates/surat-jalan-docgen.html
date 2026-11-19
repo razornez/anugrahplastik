@@ -2,11 +2,11 @@
 <html lang="id">
   <head>
     <meta charset="utf-8" />
-    <title>Surat jalan {{nomor_surat_jalan}}</title>
+    <title>Delivery note {{nomor_surat_jalan}}</title>
     <style>
       @page {
         size: A4;
-        margin: 17mm 5mm 19mm;
+        margin: 24mm;
         @top-center {
           content: "CV. ANUGRAHPLASTIK MANDIRI BANDUNG  |  {{nomor_surat_jalan}}";
           color: #52647a;
@@ -304,24 +304,110 @@
         background: #e8f3fb;
         color: #12263b;
       }
+      /* Revision November 2026: A4 margins 2.4 cm, English headings, larger footer, clearer tables. */
+      @page {
+        size: A4;
+        margin: 24mm;
+        @bottom-right {
+          content: "Page " counter(page);
+          color: #3b4c61;
+          font:
+            9px Arial,
+            Helvetica,
+            sans-serif;
+        }
+      }
+      body {
+        font-size: 10.5px;
+      }
+      .delivery-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        gap: 18px;
+        margin: 14px 0 12px;
+        border: 1px solid #c9d8e7;
+        border-left: 4px solid #0d66b8;
+        border-radius: 4px;
+        padding: 10px 12px;
+        break-inside: avoid;
+      }
+      .delivery-head > div {
+        display: grid;
+        align-content: start;
+        gap: 7px;
+      }
+      .delivery-head small {
+        display: block;
+        color: #0d66b8;
+        font-size: 8px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .delivery-head strong {
+        display: block;
+        font-size: 10.5px;
+      }
+      .address-lines {
+        white-space: pre-line;
+      }
+      table.delivery-items {
+        width: 100%;
+        table-layout: auto;
+        border-collapse: collapse;
+      }
+      table.delivery-items th,
+      table.delivery-items td {
+        width: auto;
+        text-align: left;
+      }
+      table.delivery-items thead th {
+        border-color: #0d3f73;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 8.5px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      table.delivery-items th:first-child,
+      table.delivery-items td:first-child {
+        width: 5%;
+        text-align: center;
+      }
+      table.delivery-items td.number {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      table.delivery-items tbody tr:nth-child(even) td {
+        background: #f3f7fb;
+      }
+      footer {
+        margin-top: 28px;
+        border-top: 3px solid #0d66b8;
+        padding-top: 10px;
+        color: #253547;
+        font-size: 10px;
+        line-height: 1.55;
+      }
     </style>
   </head>
   <body>
     {{#if isDummy}}
-    <div class="draft-warning">DRAF CONTOH - BUKAN DOKUMEN RESMI</div>
+    <div class="draft-warning">SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT</div>
     {{/if}} {{#if isPreview}}
-    <div class="draft-warning">PRATINJAU DESAIN - BUKAN DOKUMEN UNTUK PELANGGAN</div>
+    <div class="draft-warning">DESIGN PREVIEW - NOT A CUSTOMER DOCUMENT</div>
     {{/if}}
     <header>
       <div class="brand">
         <img src="{{logo}}" alt="" />
         <div>
           <strong>{{penerbit}}</strong>
-          <small>Spesialis injeksi plastik, spare part, rubber, logam, dan lain-lain</small>
+          <small>Specialist in plastic injection, spare parts, rubber, metal, and more</small>
         </div>
       </div>
       <div class="doc-title">
-        <h1>SURAT JALAN</h1>
+        <h1>DELIVERY NOTE</h1>
         <p>{{nomor_surat_jalan}}</p>
         <p>{{versi}}</p>
       </div>
@@ -330,55 +416,78 @@
       <p>{{alamat_penerbit}}</p>
       <span>{{telepon_penerbit}}</span><span>{{email_penerbit}}</span><span>{{situs_penerbit}}</span>
     </div>
-    <section class="meta">
-      <div><small>Pelanggan</small><strong>{{nama_pelanggan}}</strong></div>
-      <div><small>Tanggal surat</small><strong>{{tanggal}}</strong></div>
-      <div><small>Rencana pengiriman (WIB)</small><strong>{{jadwal_pengiriman}}</strong></div>
-      <div><small>Penerima / tujuan</small><strong>{{penerima}}</strong></div>
-      <div><small>Nomor PO pelanggan</small><strong>{{nomor_po}}</strong></div>
-      <div><small>Alamat pengiriman</small><strong>{{alamat}}</strong></div>
-      <div><small>Delivery Order</small><strong>{{nomor_do}}</strong></div>
+    <section class="delivery-head">
+      <div class="delivery-head__to">
+        <div>
+          <small><!--L:label_customer-->Customer<!--/L--></small><strong>{{nama_pelanggan}}</strong>
+        </div>
+        <div>
+          <small><!--L:label_receiver_pic-->Receiver PIC<!--/L--></small><strong>{{penerima}}</strong>
+        </div>
+        <div>
+          <small><!--L:label_delivery_address-->Delivery Address<!--/L--></small
+          ><strong class="address-lines">{{alamat}}</strong>
+        </div>
+      </div>
+      <div class="delivery-head__facts">
+        <div>
+          <small><!--L:label_delivery_date-->Delivery Date<!--/L--></small><strong>{{tanggal_kirim}}</strong>
+        </div>
+        <div>
+          <small><!--L:label_po_number-->PO Number<!--/L--></small><strong>{{nomor_po}}</strong>
+        </div>
+      </div>
     </section>
-    <p class="intro">Dengan hormat, mohon diterima barang-barang di bawah ini:</p>
-    <table>
+    <p class="intro"><!--L:label_intro-->Dear Sir/Madam, please receive the goods listed below:<!--/L--></p>
+    <table class="delivery-items">
       <thead>
         <tr>
-          <th>No.</th>
-          <th>Barang / pekerjaan</th>
-          <th>KRG</th>
-          <th>Pack / plastik</th>
-          <th>Jumlah</th>
-          <th>Bruto (kg)</th>
-          <th>Neto (kg)</th>
-          <th>Keterangan</th>
+          <th><!--L:label_col_no-->No<!--/L--></th>
+          <th><!--L:label_col_description-->Description<!--/L--></th>
+          <th><!--L:label_col_material-->Material<!--/L--></th>
+          <th><!--L:label_col_qty-->Qty<!--/L--></th>
+          <th><!--L:label_col_unit-->Unit<!--/L--></th>
+          {{{kepala_kemasan}}}
+          <th><!--L:label_col_remark-->Remark<!--/L--></th>
         </tr>
       </thead>
       <tbody>
         {{{baris_barang}}}
       </tbody>
     </table>
-    <div class="note"><strong>Catatan:</strong> {{catatan}}</div>
-    <div class="vehicle">
-      <span><strong>Supir:</strong> {{nama_supir}}</span><span><strong>No. polisi:</strong> {{nomor_polisi}}</span>
+    <div class="note">
+      <strong><!--L:label_notes-->Notes:<!--/L--></strong> {{catatan}}
     </div>
-    <p class="closing">Demikian kami sampaikan. Mohon periksa jumlah serta kondisi barang saat diterima.</p>
+    <div class="vehicle">
+      <span
+        ><strong><!--L:label_driver-->Driver:<!--/L--></strong> {{nama_supir}}</span
+      ><span
+        ><strong><!--L:label_vehicle_plate-->Vehicle plate:<!--/L--></strong> {{nomor_polisi}}</span
+      >
+    </div>
+    <p class="closing">
+      <!--L:receiptInstruction-->Thank you. Please check the quantity and condition of the goods on receipt.<!--/L-->
+    </p>
     <section class="signatures">
       <div class="signature">
-        <strong>Pengirim</strong>
+        <strong><!--L:label_sig_sender-->Sender<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_pengirim}}</div>
       </div>
       <div class="signature">
-        <strong>Supir</strong>
+        <strong><!--L:label_sig_driver-->Driver<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_supir}}</div>
       </div>
       <div class="signature">
-        <strong>Penerima</strong>
+        <strong><!--L:signatureLabel-->Receiver<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_penerima_ttd}}</div>
       </div>
     </section>
-    <footer>Nama tercetak bukan tanda tangan atau bukti penerimaan. Bukti terima tetap dicatat melalui BAST.</footer>
+    <footer>
+      <!--L:label_footer_static-->A printed name is not a signature or proof of receipt. Receipt is still recorded
+      through the handover receipt.<!--/L-->
+    </footer>
   </body>
 </html>

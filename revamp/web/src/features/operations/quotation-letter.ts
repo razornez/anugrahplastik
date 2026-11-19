@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { calculateQuote, type QuoteLineInput } from "./quote-math";
+import { defaultLabels, fillLabel } from "./document-labels";
 
 export const quotationLetterSchema = z.object({
   subject: z.string().trim().min(3).max(220),
@@ -57,11 +58,12 @@ export function defaultQuotationLetter(
     recipientPic: "",
     recipientAddress: address,
     validUntil,
-    freightTerms: defaults.freight ?? "Harga belum termasuk ongkos kirim, kecuali disepakati lain.",
-    paymentTerms: defaults.payment ?? "Uang muka 50%; pelunasan 50% setelah barang diterima.",
+    freightTerms: defaults.freight ?? "Prices exclude shipping costs unless agreed otherwise.",
+    paymentTerms: defaults.payment ?? "Down payment 50%; remaining 50% after the goods are received.",
     leadTime:
-      defaults.leadTime ?? "Pengerjaan dimulai setelah PO dan uang muka diterima. Jadwal sampel disepakati bersama.",
-    notes: defaults.notes ?? "Drawing dan spesifikasi yang dilampirkan menjadi bagian dari penawaran ini.",
+      defaults.leadTime ??
+      "Work starts after the PO and down payment are received. The sample schedule is agreed together.",
+    notes: defaults.notes ?? "Attached drawings and specifications form part of this quotation.",
     attachmentIds: [],
   };
 }
@@ -122,6 +124,8 @@ const rupiah = (value: string) =>
 
 const quantity = (value: string) => new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 }).format(Number(value));
 
+const labelDefaults = defaultLabels("quotation");
+
 export function quotationRenderData(input: {
   number: string;
   version: number;
@@ -131,6 +135,8 @@ export function quotationRenderData(input: {
   letter: QuotationLetter;
   lines: QuoteLineInput[];
   attachments: Array<{ id: string; name: string; category: string }>;
+  /** Wording saved in the active template version (see document-labels.ts). */
+  labels?: Record<string, string>;
   issuer: {
     legalName: string;
     address: string;
@@ -142,37 +148,47 @@ export function quotationRenderData(input: {
     logoDataUri: string;
   };
 }) {
+  const word = (key: string) => input.labels?.[key] ?? labelDefaults[key];
   const calculated = calculateQuote(input.lines);
+  // With no discount at all the column and the two discount rows are left out of the PDF entirely.
+  const hasDiscount = calculated.lines.some((line) => Number(line.discount) > 0);
   const listedAttachments = input.attachments.filter((item) => input.letter.attachmentIds.includes(item.id));
   const taxMethods = [...new Set(calculated.lines.map((line) => line.taxMethod))];
   const taxDescription =
     taxMethods.length > 1
-      ? "PPN sesuai metode pada setiap item"
+      ? word("label_tax_mixed")
       : taxMethods[0] === "none"
-        ? "Tanpa PPN"
+        ? word("label_tax_none")
         : taxMethods[0] === "dpp_11_12"
-          ? "PPN 12% × DPP nilai lain 11/12"
+          ? word("label_tax_dpp")
           : taxMethods[0] === "standard"
-            ? "PPN 12% × harga bersih"
-            : "Pajak perlu ditinjau";
+            ? word("label_tax_standard")
+            : word("label_tax_review");
   return {
     nomor_penawaran: input.number,
-    revisi: input.version > 1 ? `Revisi ${input.version}` : "Penerbitan pertama",
-    tanggal: new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
+    revisi: input.version > 1 ? fillLabel(word("label_revision"), { n: input.version }) : word("label_first_issue"),
+    tanggal: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(input.issuedAt),
     nomor_transaksi: input.transactionNo,
     perihal: input.letter.subject,
     penerima: input.customerName,
-    pic_penerima: input.letter.recipientPic || "Belum dicantumkan",
-    alamat_penerima: htmlLines(input.letter.recipientAddress || "Alamat penerima belum tersedia"),
+    pic_penerima: input.letter.recipientPic || word("label_not_specified"),
+    alamat_penerima: htmlLines(input.letter.recipientAddress || word("label_address_missing")),
     masa_berlaku: input.letter.validUntil
-      ? new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(
+      ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", dateStyle: "long" }).format(
           new Date(`${input.letter.validUntil}T12:00:00+07:00`),
         )
-      : "Sesuai kesepakatan tertulis",
-    syarat_ongkir: htmlLines(input.letter.freightTerms || "Sesuai kesepakatan tertulis"),
-    syarat_bayar: htmlLines(input.letter.paymentTerms || "Sesuai kesepakatan tertulis"),
-    waktu_pengerjaan: htmlLines(input.letter.leadTime || "Sesuai kesepakatan tertulis"),
-    catatan: htmlLines(input.letter.notes || "Tidak ada catatan tambahan."),
+      : word("label_as_agreed"),
+    syarat_ongkir: htmlLines(input.letter.freightTerms || word("label_as_agreed")),
+    // DP and settlement terms are printed as one tidy row rather than stacked fragments.
+    syarat_bayar: htmlSafe(
+      (input.letter.paymentTerms || word("label_as_agreed"))
+        .split(/\r?\n/)
+        .map((part) => part.trim().replace(/[;,.]+$/, ""))
+        .filter(Boolean)
+        .join("; "),
+    ),
+    waktu_pengerjaan: htmlLines(input.letter.leadTime || word("label_as_agreed")),
+    catatan: htmlLines(input.letter.notes || word("label_no_notes")),
     penerbit: input.issuer.legalName,
     alamat_penerbit: htmlLines(input.issuer.address),
     telepon_penerbit: input.issuer.phone,
@@ -184,9 +200,13 @@ export function quotationRenderData(input: {
     baris_barang: calculated.lines
       .map(
         (line, index) =>
-          `<tr><td>${index + 1}</td><td>${htmlSafe(line.description)}</td><td>${htmlSafe(line.mouldingLabel || "-")}</td><td>${htmlSafe(line.materialLabel || "-")}</td><td>${quantity(line.quantity)} ${htmlSafe(line.unit)}</td><td>${rupiah(line.unitPrice)}</td><td>${rupiah(line.gross)}</td><td>${line.discountKind === "percent" ? `${htmlSafe(line.discountValue)}%` : rupiah(line.discount)}</td></tr>`,
+          `<tr><td>${index + 1}</td><td>${htmlSafe(line.description)}</td><td>${htmlSafe(line.mouldingLabel || "-")}</td><td>${htmlSafe(line.materialLabel || "-")}</td><td>${quantity(line.quantity)} ${htmlSafe(line.unit)}</td><td>${rupiah(line.unitPrice)}</td><td>${rupiah(line.gross)}</td>${hasDiscount ? `<td>${line.discountKind === "percent" ? `${htmlSafe(line.discountValue)}%` : rupiah(line.discount)}</td>` : ""}</tr>`,
       )
       .join(""),
+    kepala_diskon: hasDiscount ? `<th>${htmlSafe(word("label_discount"))}</th>` : "",
+    baris_diskon: hasDiscount
+      ? `<tr><td>${htmlSafe(word("label_discount"))}</td><td>-${rupiah(calculated.discount)}</td></tr><tr><td>${htmlSafe(word("label_total_after_discount"))}</td><td>${rupiah(calculated.subtotal)}</td></tr>`
+      : "",
     total_harga: rupiah(calculated.gross),
     diskon: rupiah(calculated.discount),
     nilai_setelah_diskon: rupiah(calculated.subtotal),
@@ -199,7 +219,7 @@ export function quotationRenderData(input: {
         ? listedAttachments
             .map((item, index) => `${index + 1}. ${htmlSafe(item.name)} (${htmlSafe(item.category)})`)
             .join("<br>")
-        : "Tidak ada lampiran.",
+        : word("label_no_attachments"),
     // Keep the previous remote dummy template readable until its new version can be published.
     nama_pelanggan: input.customerName,
     judul_pekerjaan: input.letter.subject,
@@ -211,6 +231,6 @@ export function quotationRenderData(input: {
       .join("\n"),
     subtotal: rupiah(calculated.subtotal),
     total: rupiah(calculated.total),
-    target: input.letter.leadTime || "Sesuai kesepakatan tertulis",
+    target: input.letter.leadTime || word("label_as_agreed"),
   };
 }

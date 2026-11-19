@@ -440,19 +440,23 @@ test("Local database: draft ownership, revisions, frozen preview, SMTP outcomes 
         const { PDFDocument } = require("pdf-lib");
         const sharp = require("sharp");
         let imageDraft = await workspace.createDraft(payload, 1);
-        imageDraft = await workspace.uploadDraftFile(
-          imageDraft.id,
-          1,
-          "attachment.svg",
-          Buffer.from(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2"/></svg>',
-          ),
+        const svg = Buffer.from(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2"/></svg>',
         );
-        assert.equal(
-          imageDraft.files.find((file) => file.filename === "attachment.svg").contentType,
-          "application/octet-stream",
-          "unknown formats remain download-only attachments and rely on malware scanning",
-        );
+        if (process.env.CLAMAV_TCP_HOST?.trim()) {
+          imageDraft = await workspace.uploadDraftFile(imageDraft.id, 1, "attachment.svg", svg);
+          assert.equal(
+            imageDraft.files.find((file) => file.filename === "attachment.svg").contentType,
+            "application/octet-stream",
+            "unknown formats remain download-only attachments and rely on malware scanning",
+          );
+        } else {
+          await assert.rejects(
+            workspace.uploadDraftFile(imageDraft.id, 1, "attachment.svg", svg),
+            /Pemindai malware sedang tidak aktif/,
+            "without a scanner only verified PDFs and images may be attached",
+          );
+        }
         for (const format of ["jpeg", "png", "webp"]) {
           const image = await sharp({ create: { width: 2, height: 2, channels: 3, background: "#7744aa" } })
             .toFormat(format)

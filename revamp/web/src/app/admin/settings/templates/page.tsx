@@ -6,7 +6,10 @@ import {
   defaultDocumentTemplateConfigs,
   documentTemplateKinds,
   documentTemplateLabels,
+  customHtmlOf,
   getDocumentTemplateState,
+  standardTemplateHtml,
+  standardTemplateVariables,
   type DocumentTemplateKind,
 } from "@/features/operations/document-templates";
 import { getSession } from "@/lib/auth/session";
@@ -16,7 +19,15 @@ export const instant = false;
 export default async function TemplateSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ area?: string; kind?: string; status?: string; error?: string; field?: string }>;
+  searchParams: Promise<{
+    area?: string;
+    kind?: string;
+    status?: string;
+    error?: string;
+    field?: string;
+    mode?: string;
+    detail?: string;
+  }>;
 }) {
   const user = await getSession();
   if (!user || user.role !== "admin") redirect("/admin");
@@ -26,9 +37,17 @@ export default async function TemplateSettingsPage({
     ? (query.kind as DocumentTemplateKind)
     : "quotation";
   const state = await getDocumentTemplateState(kind);
-  const initial =
-    (state.active?.config as Record<string, string | number> | null) ?? defaultDocumentTemplateConfigs[kind];
+  // Defaults fill in fields that older saved versions do not have yet, such as the closing sentence.
+  const initial = {
+    ...defaultDocumentTemplateConfigs[kind],
+    ...((state.active?.config as Record<string, string | number> | null) ?? {}),
+  };
+  const customHtml = customHtmlOf(state.active);
+  const standardHtml = await standardTemplateHtml(kind, initial).catch(() => "");
+  const variables = await standardTemplateVariables(kind);
   const error =
+    query.error === "html" ? `HTML belum bisa disimpan. ${query.detail ?? ""} Versi lama tetap aktif.` : undefined;
+  const otherError =
     query.error === "validation"
       ? `Periksa kembali ${query.field ?? "isian"}. Versi lama tetap aktif.`
       : query.error === "publish"
@@ -36,6 +55,7 @@ export default async function TemplateSettingsPage({
         : query.error
           ? "Template belum dapat disimpan. Coba lagi."
           : null;
+  const shownError = error ?? otherError;
   return (
     <section className="admin-page document-template-settings">
       <AdminPageHeader
@@ -68,14 +88,21 @@ export default async function TemplateSettingsPage({
         })}
       </div>
       <DocumentTemplateEditor
+        key={kind}
         activeVersion={state.active?.version}
-        error={error}
+        customActive={Boolean(customHtml)}
+        error={shownError}
         initial={initial}
+        initialHtml={customHtml ?? standardHtml}
+        standardHtml={customHtml ? standardHtml : null}
         kind={kind}
+        startMode={query.mode === "html" ? "html" : "basic"}
+        variables={variables}
         versions={state.versions.map((version) => ({
           id: version.id,
           version: version.version,
           status: version.status,
+          htmlCustom: version.htmlCustom,
           createdAt: version.createdAt,
           activatedAt: version.activatedAt,
         }))}

@@ -5,6 +5,9 @@ import { useAdminToast } from "@/components/admin-ui";
 import { invalidateTransactionList, markTransactionDraftDirty } from "@/components/transaction-session-state";
 
 const scrollKey = "ap:transaction-action-scroll-v1";
+// The restore outlives the effect that starts it: the notice is removed from the URL right away,
+// which re-runs the effect, but the retries must continue until the reader scrolls or leaves.
+let cancelPendingRestore: (() => void) | null = null;
 
 export function TransactionActionFeedback({
   transactionId,
@@ -114,26 +117,55 @@ export function TransactionActionFeedback({
     return () => document.removeEventListener("submit", capture, true);
   }, [transactionId]);
 
+  // A save ends in a navigation to the same page, which the router scrolls to the top. The page
+  // component stays mounted, so this runs again for every new result (notice) and puts the reader
+  // back where they were, retrying briefly because the router may scroll after our first attempt.
   useEffect(() => {
+    let saved: { transactionId?: string; y?: number; at?: number } | null = null;
     try {
       const raw = sessionStorage.getItem(scrollKey);
       if (raw) {
         sessionStorage.removeItem(scrollKey);
-        const saved = JSON.parse(raw) as { transactionId?: string; y?: number; at?: number };
-        if (
-          saved.transactionId === transactionId &&
-          typeof saved.y === "number" &&
-          Date.now() - (saved.at ?? 0) < 90_000
-        ) {
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => window.scrollTo({ top: saved.y!, behavior: "instant" })),
-          );
-        }
+        saved = JSON.parse(raw) as { transactionId?: string; y?: number; at?: number };
       }
     } catch {
       // Scroll restoration is a convenience, never a navigation dependency.
     }
-  }, [transactionId]);
+    if (
+      !saved ||
+      saved.transactionId !== transactionId ||
+      typeof saved.y !== "number" ||
+      Date.now() - (saved.at ?? 0) > 90_000
+    )
+      return;
+    const target = saved.y;
+    cancelPendingRestore?.();
+    let cancelled = false;
+    const restore = () => {
+      if (!cancelled) window.scrollTo({ top: target, behavior: "instant" });
+    };
+    // Reading, scrolling or typing by the user always wins over a pending restore.
+    const interactions = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+    const frame = requestAnimationFrame(() => requestAnimationFrame(restore));
+    const timers = [120, 350, 800].map((delay) => window.setTimeout(restore, delay));
+    const stop = () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      timers.forEach((timer) => window.clearTimeout(timer));
+      interactions.forEach((name) => window.removeEventListener(name, stop));
+      if (cancelPendingRestore === stop) cancelPendingRestore = null;
+    };
+    interactions.forEach((name) => window.addEventListener(name, stop, { once: true, passive: true }));
+    cancelPendingRestore = stop;
+    window.setTimeout(stop, 1_000);
+  }, [transactionId, notice]);
+
+  useEffect(
+    () => () => {
+      cancelPendingRestore?.();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!notice || !message) return;

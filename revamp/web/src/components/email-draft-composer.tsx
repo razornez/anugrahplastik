@@ -325,7 +325,8 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
           </label>
           <p className="email-help">
             Pilih beberapa file sekaligus · maksimal 5 lampiran, total 15 MB termasuk gambar template. Nama file
-            disanitasi dan unduhan selalu diperlakukan sebagai lampiran.
+            disanitasi dan unduhan selalu diperlakukan sebagai lampiran. Selama pemindai malware tidak aktif, hanya PDF
+            dan gambar yang dapat dilampirkan.
           </p>
           {files.map((file) => (
             <div className="email-file" key={file.id}>
@@ -334,7 +335,11 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
               </a>
               <span>{(file.size / 1024).toLocaleString("id-ID", { maximumFractionDigits: 0 })} KB</span>
               <small>
-                {file.scanStatus === "clean" ? "Bersih" : file.scanStatus === "malware" ? "Diblokir" : "Belum dipindai"}
+                {file.scanStatus === "clean"
+                  ? "Bersih"
+                  : file.scanStatus === "malware"
+                    ? "Diblokir"
+                    : "Belum dipindai · perlu konfirmasi saat kirim"}
               </small>
               <button type="button" aria-label={`Hapus lampiran ${file.filename}`} onClick={() => void remove(file.id)}>
                 Hapus
@@ -348,7 +353,8 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
                 onChange={(event) => setAllowUnscanned(event.target.checked)}
                 type="checkbox"
               />
-              Pemindai sedang tidak tersedia. Saya memahami risikonya dan tetap ingin mengirim.
+              Pemindai malware sedang tidak aktif, jadi lampiran di atas belum dipindai. Saya memahami risikonya dan
+              tetap ingin mengirim. Keputusan ini dicatat di audit log.
             </label>
           ) : null}
           <div className="email-composer-actions">

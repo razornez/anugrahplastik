@@ -34,6 +34,122 @@ function cents(value: string) {
   return BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0"));
 }
 
+/**
+ * Amount to prefill when recording a customer payment: the newest issued invoice, but never more than what is
+ * still unpaid (payments waiting for a check count as paid, so a repeat entry is not suggested twice).
+ * `invoices` is newest first. Returns null when nothing is left to collect or a value needs manual review.
+ */
+export function suggestedPayment(
+  invoices: { status: string; amount: string; invoiceNo: string }[],
+  entries: { status: string; direction: string; kind: string; amount: string }[],
+) {
+  try {
+    const issued = invoices.filter((item) => invoiceCountsAsIssued(item.status));
+    if (!issued.length) return null;
+    const billed = issued.reduce((total, item) => total + cents(item.amount), BigInt(0));
+    const paid = customerPayments(entries).reduce((total, item) => total + cents(item.amount), BigInt(0));
+    if (billed <= paid) return null;
+    const outstanding = billed - paid;
+    const latest = cents(issued[0].amount);
+    const suggested = latest < outstanding ? latest : outstanding;
+    if (suggested <= BigInt(0)) return null;
+    return { amount: centsText(suggested).replace(/\.00$/, ""), invoiceNo: issued[0].invoiceNo };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why an invoice cannot be cancelled, or null when it can. Cancelling keeps the invoice and its PDF as an
+ * archive (the number is never reused). It is refused when a payment is recorded that the remaining invoices
+ * could not cover, and only the newest issued invoice can go first, so credits between invoices stay intact.
+ */
+export function invoiceCancelBlocker(
+  invoices: { id: string; invoiceNo: string; status: string; amount: string; createdAt: Date }[],
+  entries: { status?: string; direction: string; kind: string; amount: string }[],
+  invoiceId: string,
+) {
+  const target = invoices.find((item) => item.id === invoiceId);
+  if (!target) return "Invoice tidak ditemukan.";
+  if (target.status === "cancelled") return "Invoice ini sudah dibatalkan.";
+  if (target.status === "draft") return null;
+  if (!invoiceCountsAsIssued(target.status)) return "Invoice dengan status ini tidak dapat dibatalkan.";
+  const issued = invoices
+    .filter((item) => invoiceCountsAsIssued(item.status))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  if (issued[0].id !== target.id) return `Batalkan invoice yang lebih baru lebih dulu (${issued[0].invoiceNo}).`;
+  try {
+    const billedAfter = issued
+      .filter((item) => item.id !== target.id)
+      .reduce((total, item) => total + cents(item.amount), BigInt(0));
+    const paid = customerPayments(entries.map((item) => ({ status: "unverified", ...item }))).reduce(
+      (total, item) => total + cents(item.amount),
+      BigInt(0),
+    );
+    if (paid > billedAfter) {
+      const rupiah = (value: bigint) =>
+        new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(
+          Number(value / BigInt(100)),
+        );
+      return `Sudah ada pembayaran ${rupiah(paid)}, sedangkan invoice yang tersisa hanya ${rupiah(billedAfter)}. Batalkan dulu pembayaran yang salah atau berlebih di bagian Pembayaran di bawah, lalu coba lagi.`;
+    }
+  } catch {
+    return "Nilai keuangan perlu ditinjau manual sebelum invoice dibatalkan.";
+  }
+  return null;
+}
+
+type PaymentEntry = { id?: string; status: string; direction: string; kind: string; amount: string; occurredAt?: Date };
+
+/** Payments that still count, whether or not they were checked yet. Voided ones are left out. */
+function customerPayments(entries: PaymentEntry[]) {
+  return entries.filter(
+    (item) => item.direction === "in" && item.kind === "customer_payment" && item.status !== "voided",
+  );
+}
+
+/** What is still unpaid on the issued invoices ("0" when settled), or null when nothing is invoiced yet. */
+export function outstandingPayment(invoices: { status: string; amount: string }[], entries: PaymentEntry[]) {
+  try {
+    const issued = invoices.filter((item) => invoiceCountsAsIssued(item.status));
+    if (!issued.length) return null;
+    const billed = issued.reduce((total, item) => total + cents(item.amount), BigInt(0));
+    const paid = customerPayments(entries).reduce((total, item) => total + cents(item.amount), BigInt(0));
+    return centsText(billed > paid ? billed - paid : BigInt(0));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For every payment that pushes the total received past the total invoiced, the part that is too much.
+ * Payments are taken oldest first, so only the payment(s) that cross the line carry the excess.
+ */
+export function paymentExcesses(invoices: { status: string; amount: string }[], entries: PaymentEntry[]) {
+  const result: Record<string, string> = {};
+  try {
+    const issued = invoices.filter((item) => invoiceCountsAsIssued(item.status));
+    if (!issued.length) return result;
+    const billed = issued.reduce((total, item) => total + cents(item.amount), BigInt(0));
+    let running = BigInt(0);
+    const ordered = customerPayments(entries)
+      .filter((item): item is PaymentEntry & { id: string } => Boolean(item.id))
+      .sort((a, b) => (a.occurredAt?.getTime() ?? 0) - (b.occurredAt?.getTime() ?? 0));
+    for (const item of ordered) {
+      const amount = cents(item.amount);
+      const before = running;
+      running += amount;
+      if (running > billed) {
+        const excess = running - (before > billed ? before : billed);
+        result[item.id] = centsText(excess).replace(/\.00$/, "");
+      }
+    }
+  } catch {
+    return {};
+  }
+  return result;
+}
+
 export function productionBatchProgress(batches: ProductionBatch[]) {
   const active = batches.filter((batch) => batch.status !== "cancelled");
   const regular = active.filter((batch) => batch.kind !== "sample");
@@ -130,7 +246,7 @@ export function transactionWorkspace(input: WorkspaceInput) {
   let step: TransactionStep;
   // Existing issued invoices/fulfilment remain historical facts even after quotation edits.
   if (input.header.fulfilmentStatus === "completed") step = "handover";
-  else if (input.header.fulfilmentStatus !== "not_released" && input.batches.length) {
+  else if (input.batches.some((batch) => batch.status !== "cancelled")) {
     step = !production.complete
       ? "production"
       : !input.shipments.length || input.shipments.some((item) => item.status === "planned")
@@ -143,10 +259,7 @@ export function transactionWorkspace(input: WorkspaceInput) {
     quote: "Lengkapi dan periksa surat penawaran",
     order: "Catat PO pelanggan",
     payment: "Buat invoice dan catat pembayaran",
-    production:
-      input.header.fulfilmentStatus === "not_released"
-        ? "Administrator memeriksa pelepasan produksi"
-        : "Catat penyelesaian batch produksi",
+    production: "Isi tabel produksi dan tandai barang yang selesai",
     delivery: "Siapkan pengiriman dan surat jalan",
     handover:
       input.header.fulfilmentStatus === "completed"
@@ -207,14 +320,15 @@ export function transactionStepStates(input: WorkspaceInput, workspace = transac
           : workspace.outstanding === "0.00"
             ? state("complete", "Invoice terbit lunas")
             : state("progress", workspace.paymentLabel),
-    production:
-      input.header.fulfilmentStatus === "not_released"
-        ? state("waiting", "Belum dilepas")
-        : !production.hasRegular
-          ? state("progress", finished ? "Ditutup tanpa batch produksi" : "Belum ada batch produksi")
-          : production.unfinished
-            ? state("progress", `${production.unfinished} batch/sampel belum selesai`)
-            : state("complete", "Seluruh batch selesai"),
+    production: !production.hasRegular
+      ? finished
+        ? state("progress", "Ditutup tanpa baris produksi")
+        : input.batches.some((batch) => batch.status !== "cancelled")
+          ? state("progress", "Baru ada sampel")
+          : state("waiting", "Tabel produksi belum diisi")
+      : production.unfinished
+        ? state("progress", `${production.unfinished} baris produksi belum selesai`)
+        : state("complete", "Seluruh produksi selesai"),
     delivery: finished
       ? state("complete", "Pekerjaan ditutup")
       : input.shipments.some((item) => ["shipped", "received", "received_partial"].includes(item.status))

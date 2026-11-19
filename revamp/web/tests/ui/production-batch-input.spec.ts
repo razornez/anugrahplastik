@@ -1,44 +1,29 @@
 import { expect, test } from "@playwright/test";
 
-test("production completion input stays readable and tappable", async ({ page }, testInfo) => {
+test("production sheet stays inside the page and its controls remain tappable", async ({ page }) => {
   await page.goto("/admin/transactions/f993fa4d-b034-4ee8-bf99-7bfbd116200c?step=production", {
     waitUntil: "networkidle",
   });
 
-  const form = page.getByTestId("batch-complete-form").first();
-  test.skip((await form.count()) === 0, "No unfinished local production batch is available.");
+  const table = page.getByTestId("production-table");
+  test.skip((await table.count()) === 0, "No local production rows are available.");
 
-  const input = form.getByRole("spinbutton", { name: "Jumlah selesai" });
-  const button = form.getByRole("button", { name: "Tandai selesai" });
-  const bounds = await Promise.all([form.boundingBox(), input.boundingBox(), button.boundingBox()]);
-  const [formBox, inputBox, buttonBox] = bounds;
+  for (const column of ["Deskripsi", "Material", "Qty", "Satuan", "Selesai", "Hasil produksi"])
+    await expect(table.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
 
-  expect(formBox).not.toBeNull();
-  expect(inputBox).not.toBeNull();
-  expect(buttonBox).not.toBeNull();
-  expect(inputBox!.width).toBeGreaterThanOrEqual(90);
-  expect(inputBox!.height).toBeGreaterThanOrEqual(44);
-  expect(buttonBox!.height).toBeGreaterThanOrEqual(44);
-  expect(inputBox!.x).toBeGreaterThanOrEqual(formBox!.x);
-  expect(inputBox!.x + inputBox!.width).toBeLessThanOrEqual(formBox!.x + formBox!.width + 1);
-  expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(formBox!.x + formBox!.width + 1);
-  if (buttonBox!.y > inputBox!.y) {
-    expect(buttonBox!.y - (inputBox!.y + inputBox!.height)).toBeGreaterThanOrEqual(8);
-  } else {
-    expect(buttonBox!.x - (inputBox!.x + inputBox!.width)).toBeGreaterThanOrEqual(8);
-  }
+  const toggle = table.getByRole("button", { name: /Tandai (belum )?selesai/ }).first();
+  const quantity = table.getByRole("spinbutton").first();
+  const [toggleBox, quantityBox] = await Promise.all([toggle.boundingBox(), quantity.boundingBox()]);
+  expect(toggleBox).not.toBeNull();
+  expect(quantityBox).not.toBeNull();
+  expect(toggleBox!.height).toBeGreaterThanOrEqual(36);
+  expect(toggleBox!.width).toBeGreaterThanOrEqual(36);
+  expect(quantityBox!.width).toBeGreaterThanOrEqual(80);
+  await expect(toggle).toHaveAttribute("aria-pressed", /true|false/);
+
+  // A wide table scrolls inside its own container; the page itself must not scroll sideways.
   const horizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(horizontalOverflow).toBeLessThanOrEqual(1);
-
-  if (["mobile-320", "iphone-12-mini", "desktop"].includes(testInfo.project.name)) {
-    await expect(form).toHaveScreenshot(`batch-complete-${testInfo.project.name}.png`);
-  }
-  if (testInfo.project.name === "iphone-12-mini") {
-    await page.locator(".admin-shell:not(.admin-shell--portal)").evaluate((shell) => {
-      (shell as HTMLElement).dataset.theme = "dark";
-    });
-    await expect(form).toHaveScreenshot("batch-complete-dark.png");
-  }
 });

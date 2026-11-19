@@ -6,7 +6,7 @@
     <style>
       @page {
         size: A4;
-        margin: 17mm 5mm 19mm;
+        margin: 24mm;
         @top-center {
           content: "CV. ANUGRAHPLASTIK MANDIRI BANDUNG  |  {{nomor_stb}}";
           color: #52647a;
@@ -301,20 +301,55 @@
         background: #e8f3fb;
         color: #12263b;
       }
+      /* Revision November 2026: A4 margins 2.4 cm, English headings, larger footer, clearer tables. */
+      @page {
+        size: A4;
+        margin: 24mm;
+        @bottom-right {
+          content: "Page " counter(page);
+          color: #3b4c61;
+          font:
+            9px Arial,
+            Helvetica,
+            sans-serif;
+        }
+      }
+      body {
+        font-size: 10.5px;
+      }
+      thead th {
+        border-color: #0d3f73;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 8.5px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      tbody tr:nth-child(even) td {
+        background: #f3f7fb;
+      }
+      footer {
+        margin-top: 28px;
+        border-top: 3px solid #0d66b8;
+        padding-top: 10px;
+        color: #253547;
+        font-size: 10px;
+        line-height: 1.55;
+      }
     </style>
   </head>
   <body>
     {{#if isDummy}}
-    <div class="draft">DRAF CONTOH - BUKAN DOKUMEN RESMI</div>
+    <div class="draft">SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT</div>
     {{/if}} {{#if isPreview}}
-    <div class="draft">PRATINJAU DESAIN - BUKAN DOKUMEN UNTUK PELANGGAN</div>
+    <div class="draft">DESIGN PREVIEW - NOT A CUSTOMER DOCUMENT</div>
     {{/if}}
     <header>
       <div class="brand">
         <img src="{{logo}}" alt="" />
         <div>
           <strong>{{penerbit}}</strong>
-          <small>Spesialis injeksi plastik, spare part, rubber, logam, dan lain-lain</small>
+          <small>Specialist in plastic injection, spare parts, rubber, metal, and more</small>
         </div>
       </div>
     </header>
@@ -323,63 +358,88 @@
       <span>{{telepon_penerbit}}</span><span>{{email_penerbit}}</span><span>{{situs_penerbit}}</span>
     </div>
     <div class="title">
-      <h1>BERITA ACARA SERAH TERIMA BARANG</h1>
+      <h1>GOODS HANDOVER RECEIPT</h1>
       <p>{{nomor_stb}} · {{versi}}</p>
     </div>
     <section class="meta">
-      <div><small>Pelanggan</small><strong>{{nama_pelanggan}}</strong></div>
-      <div><small>Tanggal surat</small><strong>{{tanggal}}</strong></div>
-      <div><small>Penerima / tujuan</small><strong>{{penerima}}</strong></div>
-      <div><small>Surat jalan / kiriman</small><strong>{{nomor_surat_jalan}} / {{nomor_pengiriman}}</strong></div>
-      <div><small>Lokasi penerimaan</small><strong>{{lokasi}}</strong></div>
-      <div><small>Nomor PO / DO</small><strong>{{referensi_po_do}}</strong></div>
+      <div>
+        <small><!--L:label_customer-->Customer<!--/L--></small><strong>{{nama_pelanggan}}</strong>
+      </div>
+      <div>
+        <small><!--L:label_date-->Date<!--/L--></small><strong>{{tanggal}}</strong>
+      </div>
+      <div>
+        <small><!--L:label_receiver_destination-->Receiver / destination<!--/L--></small><strong>{{penerima}}</strong>
+      </div>
+      <div>
+        <small><!--L:label_delivery_ref-->Delivery note / shipment<!--/L--></small
+        ><strong>{{nomor_surat_jalan}} / {{nomor_pengiriman}}</strong>
+      </div>
+      <div>
+        <small><!--L:label_place-->Place of receipt<!--/L--></small><strong>{{lokasi}}</strong>
+      </div>
+      <div>
+        <small><!--L:label_po_number-->PO Number<!--/L--></small><strong>{{referensi_po_do}}</strong>
+      </div>
     </section>
-    <p>
-      Berikut rincian barang yang diserahkan untuk diperiksa bersama. Kolom diterima menunjukkan jumlah yang dicatat
-      untuk penerimaan ini.
+    <p class="intro-text">
+      <!--L:label_intro-->Below are the goods handed over, to be checked together. The received column shows the
+      quantity recorded for this receipt.<!--/L-->
     </p>
     <table>
       <thead>
         <tr>
-          <th>No.</th>
-          <th>Barang</th>
-          <th>KRG</th>
-          <th>Pack / plastik</th>
-          <th>Dikirim</th>
-          <th>Diterima</th>
-          <th>Neto (kg)</th>
-          <th>Keterangan</th>
+          <th><!--L:label_col_no-->No<!--/L--></th>
+          <th><!--L:label_col_description-->Description<!--/L--></th>
+          <th><!--L:label_col_sacks-->Sacks<!--/L--></th>
+          <th><!--L:label_col_packs-->Plastic Packs<!--/L--></th>
+          <th><!--L:label_col_delivered-->Delivered<!--/L--></th>
+          <th><!--L:label_col_received-->Received<!--/L--></th>
+          <th><!--L:label_col_net-->Net (kg)<!--/L--></th>
+          <th><!--L:label_col_remark-->Remark<!--/L--></th>
         </tr>
       </thead>
       <tbody>
         {{{baris_barang}}}
       </tbody>
     </table>
-    <p class="note"><strong>Kondisi:</strong> {{kondisi}}<br /><strong>Catatan:</strong> {{catatan}}</p>
+    <p class="note">
+      <strong><!--L:label_condition-->Condition:<!--/L--></strong> {{kondisi}}<br /><strong
+        ><!--L:label_notes-->Notes:<!--/L--></strong
+      >
+      {{catatan}}
+    </p>
     <div class="vehicle">
-      <span><strong>Supir:</strong> {{nama_supir}}</span><span><strong>Nomor kendaraan:</strong> {{nomor_polisi}}</span>
+      <span
+        ><strong><!--L:label_driver-->Driver:<!--/L--></strong> {{nama_supir}}</span
+      ><span
+        ><strong><!--L:label_vehicle_number-->Vehicle number:<!--/L--></strong> {{nomor_polisi}}</span
+      >
     </div>
-    <p>Mohon periksa jumlah, kondisi, dan catatan di atas sebelum pihak-pihak terkait menandatangani dokumen ini.</p>
+    <p class="acceptance">
+      <!--L:acceptanceStatement-->Please check the quantity, condition and notes above before the parties sign this
+      document.<!--/L-->
+    </p>
     <section class="signatures">
       <div class="signature">
-        <strong>Yang menyerahkan</strong>
+        <strong><!--L:label_sig_handed-->Handed over by<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_penyerah}}</div>
       </div>
       <div class="signature">
-        <strong>Yang mengirim / supir</strong>
+        <strong><!--L:label_sig_sender-->Sender / driver<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_supir}}</div>
       </div>
       <div class="signature">
-        <strong>Yang menerima</strong>
+        <strong><!--L:signatureLabel-->Received by<!--/L--></strong>
         <div class="space"></div>
         <div class="name">{{nama_penerima_ttd}}</div>
       </div>
     </section>
     <footer>
-      Nama tercetak bukan tanda tangan. PDF ini belum membuktikan barang diterima; unggah salinan yang sudah
-      ditandatangani secara terpisah.
+      <!--L:label_footer_static-->A printed name is not a signature. This PDF does not yet prove the goods were
+      received; upload the signed copy separately.<!--/L-->
     </footer>
   </body>
 </html>

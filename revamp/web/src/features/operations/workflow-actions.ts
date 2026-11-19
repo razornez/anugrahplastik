@@ -38,11 +38,14 @@ import {
 import {
   calculateDeliveryInvoice,
   calculateDpInvoice,
+  calculateSettlementInvoice,
   formatInvoiceNumber,
   moneyCents,
   quantityMillis,
 } from "./invoice-math";
 import { invoiceRenderData } from "./invoice-render-data";
+import { invoiceCountsAsIssued } from "./transaction-status";
+import { invoiceCancelBlocker } from "./transaction-workspace";
 import { invoiceIssuerIsReady } from "./invoice-settings";
 import { readInvoiceLogo } from "./invoice-logo";
 import { shipmentAvailableByLine } from "./shipment-stock";
@@ -55,13 +58,18 @@ import {
   localQaRendererEnabled,
   officialDocumentFlowEnabled,
 } from "./docgen-policy";
-import { resolveDocumentProviderTemplateId } from "./document-templates";
+import { activeDocumentLabels, resolveDocumentProviderTemplateId } from "./document-templates";
 import { classifyDocumentFailure, documentRecoveryBlocker, documentRevisionBlocker } from "./document-review";
 import { quotationDocumentReadiness } from "./document-readiness";
+import { getTransactionDetail } from "./service";
 import {
+  defaultPackagingColumns,
   deliveryDetailsSchema,
   deliveryRenderData,
   formatDeliveryNumber,
+  manualDeliveryNumberSchema,
+  officialDeliverySequence,
+  packagingColumnSchema,
   readDeliveryDetails,
   readShipmentLogistics,
   shipmentLogisticsSchema,
@@ -161,25 +169,95 @@ function parseShipmentForm(formData: FormData) {
   if (!items.length || new Set(items.map((item) => item.lineId)).size !== items.length) {
     throw new Error("Pilih jumlah barang yang akan dikirim tanpa duplikasi item.");
   }
-  const recipient = z.string().trim().min(2).max(160).parse(field(formData, "recipient"));
-  const address = z.string().trim().min(5).max(1000).parse(field(formData, "address"));
+  const addressMode = field(formData, "addressMode") === "quotation" ? "quotation" : "custom";
+  // "Sesuai surat penawaran" is resolved on the server from the saved quotation, not from browser text.
+  const recipient = z.string().trim().max(160).parse(field(formData, "recipient"));
+  const address = z.string().trim().max(1000).parse(field(formData, "address"));
+  if (addressMode === "custom" && recipient.length < 2)
+    throw new ShipmentInlineFieldError("Isi nama penerima minimal 2 karakter.", "recipient");
+  if (addressMode === "custom" && address.length < 5)
+    throw new ShipmentInlineFieldError("Isi alamat pengiriman minimal 5 karakter.", "address");
+  const rawColumns = field(formData, "packagingColumns");
+  const packagingColumns = rawColumns
+    ? z
+        .array(packagingColumnSchema)
+        .max(6)
+        .parse(JSON.parse(z.string().max(2_000).parse(rawColumns)))
+    : undefined;
+  if (packagingColumns && new Set(packagingColumns.map((column) => column.key)).size !== packagingColumns.length)
+    throw new Error("Nama kolom kemasan tidak boleh ganda.");
   const details = deliveryDetailsSchema.parse({
     recipientContactId: field(formData, "recipientContactId"),
-    deliveryAddressId: field(formData, "deliveryAddressId"),
-    deliveryOrderNo: field(formData, "deliveryOrderNo"),
+    deliveryAddressId: addressMode === "custom" ? field(formData, "deliveryAddressId") : "",
+    addressMode,
+    packagingColumns,
     senderName: field(formData, "senderName"),
     driverName: field(formData, "driverName"),
     receiverSignatureName: field(formData, "receiverSignatureName"),
     vehiclePlate: field(formData, "vehiclePlate"),
     note: field(formData, "note"),
   });
-  const localTime = field(formData, "plannedShipAt");
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localTime)) {
-    throw new Error("Isi tanggal dan jam rencana pengiriman dalam WIB.");
-  }
-  const plannedShipAt = new Date(`${localTime}:00+07:00`);
-  if (Number.isNaN(plannedShipAt.getTime())) throw new Error("Tanggal dan jam pengiriman tidak valid.");
-  return { items, recipient, address, details, plannedShipAt };
+  // Keep only values for the chosen columns so a removed column disappears from the document.
+  const allowed = new Set((packagingColumns ?? defaultPackagingColumns).map((column) => column.key));
+  for (const item of items)
+    item.logistics.packaging = Object.fromEntries(
+      Object.entries(item.logistics.packaging).filter(([key, value]) => allowed.has(key) && value),
+    );
+  const shipDay = field(formData, "shipDate");
+  if (shipDay && !/^\d{4}-\d{2}-\d{2}$/.test(shipDay))
+    throw new ShipmentInlineFieldError("Tanggal kirim tidak valid.", "shipDate");
+  const shipDate = shipDay ? new Date(`${shipDay}T12:00:00+07:00`) : new Date();
+  if (Number.isNaN(shipDate.getTime())) throw new ShipmentInlineFieldError("Tanggal kirim tidak valid.", "shipDate");
+  const deliveryNo = manualDeliveryNumberSchema.parse(field(formData, "deliveryNo"));
+  return { items, recipient, address, details, shipDate, deliveryNo };
+}
+
+type DatabaseTransaction = Parameters<Parameters<NonNullable<ReturnType<typeof getDatabase>>["transaction"]>[0]>[0];
+
+/** "Sesuai surat penawaran" always uses the recipient saved on the quotation, never browser text. */
+async function resolveShipmentRecipient(
+  tx: DatabaseTransaction,
+  transactionId: string,
+  input: { recipient: string; address: string; details: { addressMode: string } },
+) {
+  if (input.details.addressMode !== "quotation") return { recipient: input.recipient, address: input.address };
+  const [header] = await tx
+    .select({
+      quoteLetter: businessTransactions.quoteLetter,
+      customerSnapshot: businessTransactions.customerSnapshot,
+      customerName: customers.displayName,
+    })
+    .from(businessTransactions)
+    .innerJoin(customers, eq(customers.id, businessTransactions.customerId))
+    .where(eq(businessTransactions.id, transactionId));
+  const letter = quotationLetterSchema.safeParse(header?.quoteLetter);
+  if (!header || !letter.success || !letter.data.recipientAddress)
+    throw new ShipmentInlineFieldError(
+      "Alamat pada surat penawaran belum disimpan. Pilih alamat berbeda atau lengkapi penawaran.",
+      "address",
+    );
+  const name = customerSnapshotView(header.customerSnapshot)?.name || header.customerName;
+  return { recipient: letter.data.recipientPic || name, address: letter.data.recipientAddress };
+}
+
+/** A typed surat jalan number must be unique, and an official-format number moves the year counter forward. */
+async function applyManualDeliveryNumber(tx: DatabaseTransaction, shipmentId: string | null, deliveryNo: string) {
+  if (!deliveryNo) return;
+  const [taken] = await tx
+    .select({ id: shipments.id })
+    .from(shipments)
+    .where(and(eq(shipments.deliveryNo, deliveryNo), shipmentId ? ne(shipments.id, shipmentId) : undefined))
+    .limit(1);
+  if (taken) throw new ShipmentInlineFieldError("Nomor surat jalan sudah dipakai pengiriman lain.", "deliveryNo");
+  const official = officialDeliverySequence(deliveryNo);
+  if (official)
+    await tx
+      .update(deliveryNumberCounters)
+      .set({
+        lastValue: sql`greatest(${deliveryNumberCounters.lastValue}, ${official.sequence})`,
+        updatedAt: new Date(),
+      })
+      .where(eq(deliveryNumberCounters.referenceYear, official.year));
 }
 
 async function operationsUser() {
@@ -218,7 +296,7 @@ async function markDocumentForReview(documentId: string, error: unknown) {
     .where(eq(transactionDocuments.id, documentId));
 }
 
-export async function saveQuoteDraft(formData: FormData) {
+async function persistQuoteDraft(formData: FormData) {
   const user = await operationsUser();
   const transactionId = z.string().uuid().parse(field(formData, "transactionId"));
   const targetDate = field(formData, "targetDate");
@@ -252,14 +330,24 @@ export async function saveQuoteDraft(formData: FormData) {
       .where(eq(transactionLines.transactionId, transactionId))
       .limit(1);
     if (shipped) throw new Error("Rincian tidak dapat diganti setelah barang dikirim.");
+    // Saving replaces every quotation line, which would detach the production rows pulled from them.
+    const [produced] = await tx
+      .select({ id: productionBatches.id })
+      .from(productionBatches)
+      .where(and(eq(productionBatches.transactionId, transactionId), ne(productionBatches.status, "cancelled")))
+      .limit(1);
+    if (produced)
+      throw new Error(
+        "Rincian tidak dapat diganti setelah tabel produksi diisi. Hapus baris produksi terlebih dahulu.",
+      );
     const [existingInvoice] = await tx
       .select({ id: transactionInvoices.id })
       .from(transactionInvoices)
-      .where(eq(transactionInvoices.transactionId, transactionId))
+      .where(and(eq(transactionInvoices.transactionId, transactionId), ne(transactionInvoices.status, "cancelled")))
       .limit(1);
     if (existingInvoice) {
       throw new Error(
-        "Rincian penawaran tidak dapat diubah setelah invoice dibuat. Arsip tagihan harus tetap cocok dengan item asalnya.",
+        "Rincian penawaran tidak dapat diubah selama masih ada invoice. Batalkan invoice di langkah Invoice & pembayaran dahulu, lalu ubah rincian penawaran.",
       );
     }
     if (user.role !== "admin") {
@@ -338,8 +426,40 @@ export async function saveQuoteDraft(formData: FormData) {
       metadata: { itemCount: quote.lines.length, total: quote.total, attachmentCount: letter.attachmentIds.length },
     });
   });
+  return transactionId;
+}
+
+export async function saveQuoteDraft(formData: FormData) {
+  const transactionId = await persistQuoteDraft(formData);
   revalidatePath(`/admin/transactions/${transactionId}`);
+  // Saving with the button also issues the quotation PDF, so nobody has to find a second button.
+  // It is issued only when every requirement is met and the last PDF no longer matches what was
+  // just saved; pressing save again without changes never creates a duplicate revision.
+  const [readiness, detail] = await Promise.all([
+    quotationDocumentReadiness(transactionId),
+    getTransactionDetail(transactionId),
+  ]);
+  if (readiness.ready && detail && !detail.workspace.currentQuote) {
+    const issue = new FormData();
+    issue.set("transactionId", transactionId);
+    return generateQuotation(issue); // always ends in a redirect with the outcome
+  }
   redirect(transactionPath(transactionId, "quote", "draft-saved"));
+}
+
+export type QuoteAutosaveState = { ok: boolean; message: string };
+
+/** Saves the quotation while the user is editing: same rules as the button, but the page stays put. */
+export async function autosaveQuoteDraft(formData: FormData): Promise<QuoteAutosaveState> {
+  try {
+    const transactionId = await persistQuoteDraft(formData);
+    revalidatePath(`/admin/transactions/${transactionId}`);
+    return { ok: true, message: "Perubahan disimpan" };
+  } catch (error) {
+    // Validation errors carry technical detail; business rules already read as plain sentences.
+    const readable = error instanceof Error && !(error instanceof z.ZodError) && !/^[[{]/.test(error.message);
+    return { ok: false, message: readable ? error.message : "Belum disimpan. Periksa isian barang dan harga." };
+  }
 }
 
 export async function saveProductionTargetDate(formData: FormData) {
@@ -389,6 +509,7 @@ export async function generateQuotation(formData: FormData) {
   if (!readiness.ready) redirect(transactionPath(transactionId, "quote", "quote-not-ready"));
   const database = getDatabase();
   const templateId = await resolveDocumentProviderTemplateId("quotation", docGenTemplateId("QUOTATION"));
+  const labels = await activeDocumentLabels("quotation");
   if (!database) throw new Error("Database belum terhubung.");
   if (!templateId) redirect(transactionPath(transactionId, "quote", "docgen-unavailable"));
   await assertDocGenTestTransaction(transactionId);
@@ -549,6 +670,7 @@ export async function generateQuotation(formData: FormData) {
       ? await readInvoiceLogo(approvedIssuer.logoPath)
       : await readInvoiceLogo("/brand/quotation-logo.png");
     const renderData = quotationRenderData({
+      labels,
       number: documentNo,
       version,
       issuedAt: new Date(),
@@ -568,7 +690,7 @@ export async function generateQuotation(formData: FormData) {
         email: approvedIssuer?.email || "cs@anugrahplastik.com",
         website: approvedIssuer?.website || "www.anugrahplastik.com",
         signerName: approvedIssuer?.signerName || "Nirmala",
-        signerTitle: approvedIssuer?.signerTitle || "Hormat kami",
+        signerTitle: approvedIssuer?.signerTitle || "Yours sincerely",
         logoDataUri,
       },
     });
@@ -612,8 +734,9 @@ export async function createTransactionInvoice(formData: FormData) {
   const input = z
     .object({
       transactionId: z.string().uuid(),
-      kind: z.enum(["dp", "final"]),
-      amount: z
+      kind: z.enum(["dp", "final", "settlement"]),
+      dpMode: z.enum(["percent", "amount"]).optional(),
+      dpValue: z
         .string()
         .regex(/^\d{1,12}(?:\.\d{1,2})?$/)
         .optional(),
@@ -626,7 +749,8 @@ export async function createTransactionInvoice(formData: FormData) {
     .parse({
       transactionId: field(formData, "transactionId"),
       kind: field(formData, "kind"),
-      amount: field(formData, "amount") || undefined,
+      dpMode: field(formData, "dpMode") || undefined,
+      dpValue: field(formData, "dpValue") || undefined,
       shipmentId: field(formData, "shipmentId") || undefined,
       dpApplied: field(formData, "dpApplied") || "0",
       dueDate: field(formData, "dueDate"),
@@ -634,15 +758,16 @@ export async function createTransactionInvoice(formData: FormData) {
       taxConfirmed: field(formData, "taxConfirmed"),
     });
   const templateId = await resolveDocumentProviderTemplateId("invoice", docGenTemplateId("INVOICE"));
+  const labels = await activeDocumentLabels("invoice");
   if (!templateId) {
     redirect(transactionPath(input.transactionId, "payment", "invoice-template-unavailable"));
   }
   const dueAt = new Date(`${input.dueDate}T12:00:00+07:00`);
   if (Number.isNaN(dueAt.valueOf())) throw new Error("Tanggal jatuh tempo tidak valid.");
-  if (input.kind === "dp" && !input.amount) throw new Error("Isi jumlah uang muka.");
+  if (input.kind === "dp" && (!input.dpMode || !input.dpValue)) throw new Error("Isi DP dalam persen atau rupiah.");
   if (input.kind === "final" && !input.shipmentId) throw new Error("Pilih pengiriman yang akan ditagih.");
-  if (input.kind === "dp" && Number(input.dpApplied) > 0)
-    throw new Error("DP tidak dapat diterapkan pada invoice DP sendiri.");
+  if (input.kind !== "final" && Number(input.dpApplied) > 0)
+    throw new Error("DP pada invoice ini dihitung otomatis dan tidak dapat diisi manual.");
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
   await assertDocGenTestTransaction(input.transactionId);
@@ -693,9 +818,9 @@ export async function createTransactionInvoice(formData: FormData) {
       )
       .orderBy(desc(transactionDocuments.createdAt))
       .limit(1);
+    // The PO record (uploaded file, linked email, or an order note) is the proof. Its number may stay empty;
+    // the invoice then prints "Not specified" and the number can be added later.
     if (!po) throw new Error("Simpan PO pelanggan sebelum membuat invoice.");
-    if (!po.documentNo && officialDocumentFlowEnabled())
-      throw new Error("Nomor PO pelanggan harus diisi sebelum invoice resmi.");
     const lines = await tx
       .select({
         id: transactionLines.id,
@@ -735,7 +860,7 @@ export async function createTransactionInvoice(formData: FormData) {
     const priorSnapshots = issued.map(
       (invoice) =>
         invoice.snapshot as {
-          kind: "dp" | "final";
+          kind: "dp" | "final" | "settlement";
           lines?: { lineId: string; quantity: string }[];
           tax: string;
           dpp: string;
@@ -765,26 +890,22 @@ export async function createTransactionInvoice(formData: FormData) {
     }
     const sumMoney = (values: string[]) =>
       centsText(values.reduce((total, value) => total + moneyCents(value), BigInt(0)));
+    // Delivery and settlement invoices both bill goods; only DP invoices are advance payments.
+    const credit = {
+      lines,
+      previouslyBilled: priorSnapshots.flatMap((snapshot) => (snapshot.kind !== "dp" ? (snapshot.lines ?? []) : [])),
+      priorDpApplied: sumMoney(issued.map((invoice) => invoice.dpApplied)),
+      dpIssued: sumMoney(dpInvoices.map((invoice) => invoice.amount)),
+      dpTax: sumMoney(priorSnapshots.filter((snapshot) => snapshot.kind === "dp").map((snapshot) => snapshot.tax)),
+      dpDpp: sumMoney(priorSnapshots.filter((snapshot) => snapshot.kind === "dp").map((snapshot) => snapshot.dpp)),
+      verifiedPayments: verified?.total ?? "0",
+    };
     const preview =
       input.kind === "dp"
-        ? calculateDpInvoice(lines, input.amount!)
-        : calculateDeliveryInvoice({
-            lines,
-            shipment: shipmentItems,
-            previouslyBilled: priorSnapshots.flatMap((snapshot) =>
-              snapshot.kind === "final" ? (snapshot.lines ?? []) : [],
-            ),
-            dpApplied: input.dpApplied,
-            priorDpApplied: sumMoney(issued.map((invoice) => invoice.dpApplied)),
-            dpIssued: sumMoney(dpInvoices.map((invoice) => invoice.amount)),
-            dpTax: sumMoney(
-              priorSnapshots.filter((snapshot) => snapshot.kind === "dp").map((snapshot) => snapshot.tax),
-            ),
-            dpDpp: sumMoney(
-              priorSnapshots.filter((snapshot) => snapshot.kind === "dp").map((snapshot) => snapshot.dpp),
-            ),
-            verifiedPayments: verified?.total ?? "0",
-          });
+        ? calculateDpInvoice(lines, { mode: input.dpMode!, value: input.dpValue! })
+        : input.kind === "settlement"
+          ? calculateSettlementInvoice(credit)
+          : calculateDeliveryInvoice({ ...credit, shipment: shipmentItems, dpApplied: input.dpApplied });
     const billed = issued.reduce((total, invoice) => total + moneyCents(invoice.amount), BigInt(0));
     if (billed + moneyCents(preview.amountDue) > moneyCents(quote.total)) {
       throw new Error("Jumlah invoice baru melebihi nilai order setelah diskon dan pajak.");
@@ -811,6 +932,7 @@ export async function createTransactionInvoice(formData: FormData) {
     }
     const filename = `invoice-${invoiceNo.replaceAll("/", "-")}.pdf`;
     const renderData = invoiceRenderData({
+      labels,
       number: invoiceNo,
       date: issuedAt,
       dueAt,
@@ -833,8 +955,8 @@ export async function createTransactionInvoice(formData: FormData) {
         kind: input.kind,
         amount: preview.amountDue,
         dueAt,
-        shipmentId: input.shipmentId ?? null,
-        dpApplied: input.dpApplied,
+        shipmentId: input.kind === "final" ? (input.shipmentId ?? null) : null,
+        dpApplied: preview.dpApplied,
         paymentTerms: input.paymentTerms,
         snapshot: {
           ...preview,
@@ -874,8 +996,9 @@ export async function createTransactionInvoice(formData: FormData) {
         invoiceId: invoice.id,
         documentId: document.id,
         amount: preview.amountDue,
-        dpApplied: input.dpApplied,
-        shipmentId: input.shipmentId ?? null,
+        kind: input.kind,
+        dpApplied: preview.dpApplied,
+        shipmentId: input.kind === "final" ? (input.shipmentId ?? null) : null,
         taxConfirmed: true,
       },
     });
@@ -927,6 +1050,126 @@ export async function createTransactionInvoice(formData: FormData) {
   }
   revalidatePath(`/admin/transactions/${input.transactionId}`);
   redirect(transactionPath(input.transactionId, "payment", "invoice-ready"));
+}
+
+/**
+ * Cancels an invoice but keeps it, and its PDF, as an archive: the number is never reused and the audit log
+ * records who cancelled it and why. This is what unlocks the quotation for editing again.
+ */
+export async function cancelInvoice(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const user = await administrator();
+  const invoiceId = z.string().uuid().parse(field(formData, "invoiceId"));
+  const reason = field(formData, "reason");
+  const database = getDatabase();
+  if (!database) throw new Error("Database belum terhubung.");
+  const [target] = await database
+    .select({ transactionId: transactionInvoices.transactionId })
+    .from(transactionInvoices)
+    .where(eq(transactionInvoices.id, invoiceId));
+  if (!target) return { ok: false, message: "Invoice tidak ditemukan. Muat ulang halaman." };
+  const transactionId = target.transactionId;
+  if (reason.length < 5 || reason.length > 300)
+    return { ok: false, message: "Tulis alasan pembatalan minimal 5 karakter." };
+  const outcome = await database.transaction(async (tx) => {
+    await tx.execute(sql`select id from business_transactions where id = ${transactionId} for update`);
+    const [header] = await tx
+      .select({
+        commercialStatus: businessTransactions.commercialStatus,
+        fulfilmentStatus: businessTransactions.fulfilmentStatus,
+        cancelledAt: businessTransactions.cancelledAt,
+      })
+      .from(businessTransactions)
+      .where(eq(businessTransactions.id, transactionId));
+    if (!header || header.cancelledAt || header.fulfilmentStatus === "completed") return "closed" as const;
+    const invoices = await tx
+      .select()
+      .from(transactionInvoices)
+      .where(eq(transactionInvoices.transactionId, transactionId));
+    const entries = await tx
+      .select({
+        status: transactionFinancialEntries.status,
+        direction: transactionFinancialEntries.direction,
+        kind: transactionFinancialEntries.kind,
+        amount: transactionFinancialEntries.amount,
+      })
+      .from(transactionFinancialEntries)
+      .where(eq(transactionFinancialEntries.transactionId, transactionId));
+    const blocker = invoiceCancelBlocker(invoices, entries, invoiceId);
+    if (blocker) return { blocked: blocker };
+    const invoice = invoices.find((item) => item.id === invoiceId)!;
+    await tx.update(transactionInvoices).set({ status: "cancelled" }).where(eq(transactionInvoices.id, invoiceId));
+    // The PDFs stay viewable as an archive but can no longer be emailed or printed again.
+    await tx
+      .update(transactionDocuments)
+      .set({ status: "cancelled" })
+      .where(and(eq(transactionDocuments.invoiceId, invoiceId), ne(transactionDocuments.status, "cancelled")));
+    const remaining = invoices.filter((item) => item.id !== invoiceId && invoiceCountsAsIssued(item.status));
+    if (!remaining.length) {
+      const [po] = await tx
+        .select({ id: transactionDocuments.id })
+        .from(transactionDocuments)
+        .where(
+          and(eq(transactionDocuments.transactionId, transactionId), eq(transactionDocuments.type, "purchase_order")),
+        )
+        .limit(1);
+      await tx
+        .update(businessTransactions)
+        .set({
+          paymentStatus: "awaiting_invoice",
+          ...(header.commercialStatus === "invoice_issued"
+            ? { commercialStatus: po ? "po_received" : "quotation" }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(businessTransactions.id, transactionId));
+    } else {
+      const billed = remaining.reduce((total, item) => total + moneyCents(item.amount), BigInt(0));
+      const verified = entries
+        .filter((item) => item.status === "verified" && item.direction === "in" && item.kind === "customer_payment")
+        .reduce((total, item) => total + moneyCents(item.amount), BigInt(0));
+      const waiting = entries.some(
+        (item) => item.status === "unverified" && item.direction === "in" && item.kind === "customer_payment",
+      );
+      await tx
+        .update(businessTransactions)
+        .set({
+          paymentStatus:
+            verified >= billed
+              ? "verified"
+              : verified > BigInt(0)
+                ? "partial"
+                : waiting
+                  ? "payment_recorded"
+                  : "awaiting_payment",
+          updatedAt: new Date(),
+        })
+        .where(eq(businessTransactions.id, transactionId));
+    }
+    await tx.insert(auditLogs).values({
+      actorId: user.id,
+      action: "transaction.invoice_cancelled",
+      entityType: "transaction",
+      entityId: transactionId,
+      metadata: {
+        invoiceId,
+        invoiceNo: invoice.invoiceNo,
+        amount: invoice.amount,
+        previousStatus: invoice.status,
+        reason,
+      },
+    });
+    return "cancelled" as const;
+  });
+  revalidatePath(`/admin/transactions/${transactionId}`);
+  if (outcome === "cancelled")
+    return {
+      ok: true,
+      message:
+        "Invoice dibatalkan dan tersimpan sebagai arsip. Bila semua invoice sudah dibatalkan, rincian penawaran bisa diubah lagi.",
+    };
+  if (outcome === "closed")
+    return { ok: false, message: "Transaksi sudah ditutup atau dibatalkan, jadi invoice tidak bisa dibatalkan." };
+  return { ok: false, message: outcome.blocked };
 }
 
 export async function linkTransactionEmail(formData: FormData) {
@@ -989,6 +1232,69 @@ export async function linkTransactionEmail(formData: FormData) {
   });
   revalidatePath(`/admin/transactions/${transactionId}`);
   redirect(transactionPath(transactionId, "order", "email-linked"));
+}
+
+/** Shown as the PO number on documents when a customer (often an individual) sends no PO. */
+const withoutPoNumber = "TANPA PO";
+
+export async function recordOrderWithoutPo(formData: FormData) {
+  const user = await operationsUser();
+  const transactionId = z.string().uuid().parse(field(formData, "transactionId"));
+  const note = z
+    .string()
+    .trim()
+    .min(5, "Tulis catatan pesanan minimal 5 karakter.")
+    .max(500)
+    .safeParse(field(formData, "note"));
+  if (!note.success) redirect(transactionPath(transactionId, "order", "po-note-invalid"));
+  const database = getDatabase();
+  if (!database) throw new Error("Database belum terhubung.");
+  await database.transaction(async (tx) => {
+    await tx.execute(sql`select id from business_transactions where id = ${transactionId} for update`);
+    const [open] = await tx
+      .select({ id: businessTransactions.id })
+      .from(businessTransactions)
+      .where(
+        and(
+          eq(businessTransactions.id, transactionId),
+          sql`${businessTransactions.cancelledAt} is null`,
+          sql`${businessTransactions.fulfilmentStatus} <> 'completed'`,
+        ),
+      );
+    if (!open) throw new Error("Transaksi sudah ditutup atau tidak tersedia.");
+    const [existing] = await tx
+      .select({ id: transactionDocuments.id })
+      .from(transactionDocuments)
+      .where(
+        and(eq(transactionDocuments.transactionId, transactionId), eq(transactionDocuments.type, "purchase_order")),
+      )
+      .limit(1);
+    if (existing) return;
+    // A PO record without a file keeps the order step, invoice prerequisites, and printed PO number consistent.
+    await tx.insert(transactionDocuments).values({
+      transactionId,
+      type: "purchase_order",
+      direction: "inbound",
+      status: "received",
+      documentNo: withoutPoNumber,
+      originalName: "Pesanan tanpa PO (catatan)",
+      payload: { kind: "note", note: note.data },
+      createdBy: user.id,
+    });
+    await tx
+      .update(businessTransactions)
+      .set({ commercialStatus: "po_received", updatedAt: new Date() })
+      .where(and(eq(businessTransactions.id, transactionId), eq(businessTransactions.commercialStatus, "quotation")));
+    await tx.insert(auditLogs).values({
+      actorId: user.id,
+      action: "transaction.order_without_po_recorded",
+      entityType: "transaction",
+      entityId: transactionId,
+      metadata: { noteLength: note.data.length },
+    });
+  });
+  revalidatePath(`/admin/transactions/${transactionId}`);
+  redirect(transactionPath(transactionId, "order", "po-note-saved"));
 }
 
 export async function createProductionBatch(formData: FormData) {
@@ -1140,7 +1446,7 @@ export async function createShipment(formData: FormData) {
     .string()
     .uuid()
     .parse(field(formData, "operationKey") || randomUUID());
-  const { items, recipient, address, details, plannedShipAt } = parseShipmentForm(formData);
+  const { items, details, shipDate, deliveryNo, ...typed } = parseShipmentForm(formData);
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
   await database.transaction(async (tx) => {
@@ -1162,9 +1468,9 @@ export async function createShipment(formData: FormData) {
       })
       .from(businessTransactions)
       .where(eq(businessTransactions.id, transactionId));
-    if (!header || header.fulfilmentStatus === "not_released" || header.fulfilmentStatus === "completed") {
-      throw new Error("Pekerjaan belum dilepas ke produksi.");
-    }
+    // Shipments are limited by finished production stock below; there is no separate release step.
+    if (!header || header.fulfilmentStatus === "completed")
+      throw new Error("Transaksi sudah ditutup atau tidak tersedia.");
     validateShipmentSnapshotSources(details, header.customerSnapshot);
     const lines = await tx
       .select({ id: transactionLines.id, quantity: transactionLines.quantity, unit: transactionLines.unit })
@@ -1220,16 +1526,19 @@ export async function createShipment(formData: FormData) {
       .from(shipments)
       .where(eq(shipments.transactionId, transactionId));
     const shipmentNo = `${header.referenceNo}-SJ-${String(Number(count?.total ?? 0) + 1).padStart(2, "0")}`;
+    const { recipient, address } = await resolveShipmentRecipient(tx, transactionId, { ...typed, details });
+    await applyManualDeliveryNumber(tx, null, deliveryNo);
     const [shipment] = await tx
       .insert(shipments)
       .values({
         transactionId,
         shipmentNo,
         operationKey,
+        deliveryNo: deliveryNo || null,
         recipientName: recipient,
         deliveryAddress: address,
         deliveryDetails: details,
-        plannedShipAt,
+        plannedShipAt: shipDate,
       })
       .returning({ id: shipments.id });
     await tx.insert(shipmentLines).values(
@@ -1245,10 +1554,10 @@ export async function createShipment(formData: FormData) {
       action: "transaction.shipment_planned",
       entityType: "transaction",
       entityId: transactionId,
-      metadata: { shipmentId: shipment.id, itemCount: items.length },
+      metadata: { shipmentId: shipment.id, itemCount: items.length, deliveryNo: deliveryNo || null },
     });
   });
-  if (field(formData, "inlineResult") === "yes") return { ok: true as const, message: "Rencana pengiriman disimpan." };
+  if (field(formData, "inlineResult") === "yes") return { ok: true as const, message: "Pengiriman disimpan." };
   revalidatePath(`/admin/transactions/${transactionId}`);
   redirect(transactionPath(transactionId, "delivery", "shipment-planned"));
 }
@@ -1257,7 +1566,7 @@ export async function updatePlannedShipment(formData: FormData) {
   const user = await operationsUser();
   const transactionId = z.string().uuid().parse(field(formData, "transactionId"));
   const shipmentId = z.string().uuid().parse(field(formData, "shipmentId"));
-  const { items, recipient, address, details, plannedShipAt } = parseShipmentForm(formData);
+  const { items, details, shipDate, deliveryNo, ...typed } = parseShipmentForm(formData);
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
   await database.transaction(async (tx) => {
@@ -1331,6 +1640,10 @@ export async function updatePlannedShipment(formData: FormData) {
         );
       }
     }
+    const { recipient, address } = await resolveShipmentRecipient(tx, transactionId, { ...typed, details });
+    // An empty number keeps the one already assigned; a typed number replaces it before the next PDF.
+    const nextDeliveryNo = deliveryNo || shipment.deliveryNo;
+    if (deliveryNo && deliveryNo !== shipment.deliveryNo) await applyManualDeliveryNumber(tx, shipmentId, deliveryNo);
     await tx.delete(shipmentLines).where(eq(shipmentLines.shipmentId, shipmentId));
     await tx.insert(shipmentLines).values(
       items.map((item) => ({
@@ -1343,10 +1656,11 @@ export async function updatePlannedShipment(formData: FormData) {
     await tx
       .update(shipments)
       .set({
+        deliveryNo: nextDeliveryNo,
         recipientName: recipient,
         deliveryAddress: address,
         deliveryDetails: details,
-        plannedShipAt,
+        plannedShipAt: shipDate,
         deliveryDocumentId: null,
       })
       .where(eq(shipments.id, shipmentId));
@@ -1355,7 +1669,14 @@ export async function updatePlannedShipment(formData: FormData) {
       action: "transaction.shipment_revised",
       entityType: "transaction",
       entityId: transactionId,
-      metadata: { shipmentId, itemCount: items.length, previousDocumentId: shipment.deliveryDocumentId },
+      metadata: {
+        shipmentId,
+        itemCount: items.length,
+        previousDocumentId: shipment.deliveryDocumentId,
+        ...(nextDeliveryNo !== shipment.deliveryNo
+          ? { previousDeliveryNo: shipment.deliveryNo, deliveryNo: nextDeliveryNo }
+          : {}),
+      },
     });
   });
   if (field(formData, "inlineResult") === "yes") return { ok: true as const, message: "Koreksi pengiriman disimpan." };
@@ -1382,7 +1703,7 @@ export async function saveShipmentInline(
   } catch (error) {
     const message =
       error instanceof Error &&
-      /jumlah|pack|berat|tanggal|jam|penerima|alamat|produksi|penawaran|pengiriman/i.test(error.message)
+      /jumlah|pack|berat|tanggal|jam|penerima|alamat|produksi|penawaran|pengiriman|nomor|kemasan/i.test(error.message)
         ? error.message
         : "Pengiriman belum tersimpan. Periksa data dan coba lagi.";
     const fieldName =
@@ -1391,7 +1712,7 @@ export async function saveShipmentInline(
         : /pack|berat|jumlah|produksi|penawaran/i.test(message)
           ? "items"
           : /tanggal|jam/i.test(message)
-            ? "plannedShipAt"
+            ? "shipDate"
             : /alamat/i.test(message)
               ? "address"
               : /penerima/i.test(message)
@@ -1405,6 +1726,7 @@ export async function generateDeliveryNote(formData: FormData) {
   const user = await operationsUser();
   const shipmentId = z.string().uuid().parse(field(formData, "shipmentId"));
   const templateId = await resolveDocumentProviderTemplateId("delivery", docGenTemplateId("DELIVERY"));
+  const labels = await activeDocumentLabels("delivery");
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
   const [shipment] = await database
@@ -1448,12 +1770,14 @@ export async function generateDeliveryNote(formData: FormData) {
     const items = await tx
       .select({
         description: transactionLines.description,
+        material: sql<string>`coalesce(nullif(${transactionLines.materialLabel}, ''), ${materials.name}, '')`,
         quantity: shipmentLines.quantity,
         unit: transactionLines.unit,
         logistics: shipmentLines.logistics,
       })
       .from(shipmentLines)
       .innerJoin(transactionLines, eq(transactionLines.id, shipmentLines.transactionLineId))
+      .leftJoin(materials, eq(materials.id, transactionLines.materialId))
       .where(eq(shipmentLines.shipmentId, shipmentId));
     if (!items.length) throw new Error("Pengiriman belum memiliki barang.");
     const [po] = await tx
@@ -1521,10 +1845,11 @@ export async function generateDeliveryNote(formData: FormData) {
       ? await readInvoiceLogo(approvedIssuer.logoPath)
       : await readInvoiceLogo("/brand/quotation-logo.png");
     const renderData = deliveryRenderData({
+      labels,
       number: prepared.documentNo,
       version: prepared.version,
       issuedAt,
-      plannedShipAt: prepared.detail.plannedShipAt,
+      shipDate: prepared.detail.plannedShipAt,
       customerName: prepared.detail.customerName,
       recipientName: prepared.detail.recipientName ?? prepared.detail.customerName,
       address: prepared.detail.deliveryAddress ?? "",
@@ -1848,6 +2173,7 @@ export async function generateHandoverNote(formData: FormData) {
   const shipmentId = z.string().uuid().parse(field(formData, "shipmentId"));
   const details = handoverDetailsSchema.parse(JSON.parse(z.string().max(20_000).parse(field(formData, "details"))));
   const templateId = await resolveDocumentProviderTemplateId("handover", docGenTemplateId("BAST"));
+  const labels = await activeDocumentLabels("handover");
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
   const [target] = await database
@@ -1963,6 +2289,7 @@ export async function generateHandoverNote(formData: FormData) {
       : await readInvoiceLogo("/brand/quotation-logo.png");
     const deliveryDetails = readDeliveryDetails(prepared.shipment.deliveryDetails);
     const renderData = handoverRenderData({
+      labels,
       number: prepared.documentNo,
       version: prepared.version,
       issuedAt,
@@ -2029,6 +2356,138 @@ export async function generateHandoverNote(formData: FormData) {
   }
   revalidatePath(`/admin/transactions/${prepared.shipment.transactionId}`);
   redirect(transactionPath(prepared.shipment.transactionId, "handover", "document-ready"));
+}
+
+/**
+ * Prints an issued invoice again with the current template, for example after the wording or language
+ * changed. The amounts come from the stored snapshot and are never recalculated. The earlier PDF stays in
+ * the archive as an older version of the same invoice number.
+ */
+export async function reissueInvoicePdf(formData: FormData) {
+  const user = await administrator();
+  const documentId = z.string().uuid().parse(field(formData, "documentId"));
+  if (field(formData, "confirmed") !== "yes") throw new Error("Centang konfirmasi sebelum menerbitkan ulang PDF.");
+  const database = getDatabase();
+  if (!database) throw new Error("Database belum terhubung.");
+  const [source] = await database.select().from(transactionDocuments).where(eq(transactionDocuments.id, documentId));
+  if (!source) redirect("/admin/transactions");
+  const transactionId = source.transactionId;
+  if (
+    (source.type !== "invoice_dp" && source.type !== "invoice_final") ||
+    source.status !== "ready" ||
+    !source.invoiceId
+  )
+    redirect(transactionPath(transactionId, "payment", "invoice-reissue-unavailable"));
+  const templateId = await resolveDocumentProviderTemplateId("invoice", docGenTemplateId("INVOICE"));
+  const labels = await activeDocumentLabels("invoice");
+  if (!templateId) redirect(transactionPath(transactionId, "payment", "invoice-template-unavailable"));
+  await assertDocGenTestTransaction(transactionId);
+  const [row] = await database
+    .select({
+      invoice: transactionInvoices,
+      referenceNo: businessTransactions.referenceNo,
+      title: businessTransactions.title,
+    })
+    .from(transactionInvoices)
+    .innerJoin(businessTransactions, eq(businessTransactions.id, transactionInvoices.transactionId))
+    .where(and(eq(transactionInvoices.id, source.invoiceId), eq(transactionInvoices.transactionId, transactionId)));
+  if (!row || !invoiceCountsAsIssued(row.invoice.status))
+    redirect(transactionPath(transactionId, "payment", "invoice-reissue-unavailable"));
+  const snapshot = (row.invoice.snapshot ?? {}) as Record<string, unknown> & {
+    issuer?: Record<string, unknown> | null;
+  };
+  const preview = (source.payload as { preview?: Record<string, unknown> } | null)?.preview;
+  const issuer = snapshot.issuer && typeof snapshot.issuer === "object" ? snapshot.issuer : null;
+  let renderData: ReturnType<typeof invoiceRenderData>;
+  try {
+    if (!preview || !["dp", "final", "settlement"].includes(String(preview.kind))) throw new Error("legacy");
+    const logoPath = typeof issuer?.logoPath === "string" ? issuer.logoPath : null;
+    renderData = invoiceRenderData({
+      labels,
+      number: row.invoice.invoiceNo,
+      date: row.invoice.issuedAt ?? row.invoice.createdAt,
+      dueAt: row.invoice.dueAt ?? row.invoice.issuedAt ?? row.invoice.createdAt,
+      transactionNo: row.referenceNo,
+      title: row.title,
+      customerName: String(snapshot.customerName ?? ""),
+      customerAddress: String(snapshot.customerAddress ?? ""),
+      customerTaxId: String(snapshot.customerTaxId ?? ""),
+      poNumber: String(snapshot.poNumber ?? ""),
+      terms: row.invoice.paymentTerms ?? "",
+      preview: preview as Parameters<typeof invoiceRenderData>[0]["preview"],
+      issuer: issuer as Parameters<typeof invoiceRenderData>[0]["issuer"],
+      logoDataUrl: logoPath ? await readInvoiceLogo(logoPath) : undefined,
+    });
+  } catch {
+    // Invoices written before the layout revision may lack fields the new template needs.
+    redirect(transactionPath(transactionId, "payment", "invoice-reissue-legacy"));
+  }
+  const prepared = await database.transaction(async (tx) => {
+    await tx.execute(sql`select id from business_transactions where id = ${transactionId} for update`);
+    const [latest] = await tx
+      .select({ version: transactionDocuments.version })
+      .from(transactionDocuments)
+      .where(eq(transactionDocuments.invoiceId, source.invoiceId!))
+      .orderBy(desc(transactionDocuments.version))
+      .limit(1);
+    const version = (latest?.version ?? 1) + 1;
+    const operationKey = randomUUID();
+    const filename = `invoice-${row.invoice.invoiceNo.replaceAll("/", "-")}-v${version}.pdf`;
+    const [created] = await tx
+      .insert(transactionDocuments)
+      .values({
+        transactionId,
+        invoiceId: source.invoiceId,
+        type: source.type,
+        direction: "outbound",
+        documentNo: row.invoice.invoiceNo,
+        version,
+        status: "generating",
+        templateId,
+        operationKey,
+        payload: docGenPayload({ ...(source.payload as object), renderData, reissuedFrom: source.id }),
+        originalName: filename,
+        createdBy: user.id,
+      })
+      .returning({ id: transactionDocuments.id });
+    await tx.insert(auditLogs).values({
+      actorId: user.id,
+      action: "transaction.invoice_pdf_reissue_started",
+      entityType: "transaction",
+      entityId: transactionId,
+      metadata: { invoiceId: source.invoiceId, from: source.id, documentId: created.id, version },
+    });
+    return { id: created.id, operationKey, filename };
+  });
+  try {
+    const pdf = await renderDocGenPdf({
+      templateId,
+      operationKey: prepared.operationKey,
+      transactionId,
+      documentId: prepared.id,
+      filename: prepared.filename,
+      data: docGenPayload(renderData),
+    });
+    await database.transaction(async (tx) => {
+      await tx
+        .update(transactionDocuments)
+        .set({ ...pdf, status: "ready" })
+        .where(eq(transactionDocuments.id, prepared.id));
+      await tx.insert(auditLogs).values({
+        actorId: user.id,
+        action: "transaction.invoice_pdf_reissued",
+        entityType: "transaction",
+        entityId: transactionId,
+        metadata: { invoiceId: source.invoiceId, documentId: prepared.id, from: source.id },
+      });
+    });
+  } catch (error) {
+    await markDocumentForReview(prepared.id, error);
+    revalidatePath(`/admin/transactions/${transactionId}`);
+    redirect(transactionPath(transactionId, "payment", "invoice-check"));
+  }
+  revalidatePath(`/admin/transactions/${transactionId}`);
+  redirect(transactionPath(transactionId, "payment", "invoice-reissued"));
 }
 
 export async function retryDocumentGeneration(formData: FormData) {

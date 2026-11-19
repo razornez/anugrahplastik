@@ -180,10 +180,10 @@ try {
     if (missing.length) throw new Error(`${document.name}: data pratinjau kurang: ${missing.join(", ")}`);
     const dummyHtml = renderHtml(template, { ...document.data, isDummy: true, isPreview: false });
     const officialHtml = renderHtml(template, { ...document.data, isDummy: false, isPreview: false });
-    if (!dummyHtml.includes("DRAF CONTOH - BUKAN DOKUMEN RESMI")) {
+    if (!dummyHtml.includes("SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT")) {
       throw new Error(`${document.name}: penanda dokumen contoh tidak muncul`);
     }
-    if (officialHtml.includes("DRAF CONTOH") || officialHtml.includes("PRATINJAU DESAIN")) {
+    if (officialHtml.includes("SAMPLE DRAFT") || officialHtml.includes("DESIGN PREVIEW")) {
       throw new Error(`${document.name}: penanda contoh bocor ke template resmi`);
     }
     const html = renderHtml(template, document.data);

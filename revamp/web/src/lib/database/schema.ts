@@ -362,6 +362,10 @@ export const documentTemplateVersions = pgTable(
       .references(() => documentTemplateCatalogs.kind, { onDelete: "cascade" }),
     version: integer("version").notNull(),
     config: jsonb("config").notNull(),
+    // The exact HTML of this version. `htmlCustom` marks HTML written by hand in the editor; other versions are
+    // compiled from the standard template and this copy only serves the version history.
+    htmlSource: text("html_source"),
+    htmlCustom: boolean("html_custom").notNull().default(false),
     compiledChecksum: varchar("compiled_checksum", { length: 64 }).notNull(),
     providerTemplateId: varchar("provider_template_id", { length: 160 }),
     status: varchar("status", { length: 24 }).notNull().default("publishing"),
@@ -1356,9 +1360,11 @@ export const productionBatches = pgTable(
     status: varchar("status", { length: 32 }).notNull().default("planned"),
     plannedQuantity: numeric("planned_quantity", { precision: 16, scale: 3 }),
     completedQuantity: numeric("completed_quantity", { precision: 16, scale: 3 }),
+    resultNote: text("result_note"),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("production_batches_transaction_status_idx").on(table.transactionId, table.status),

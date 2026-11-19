@@ -18,9 +18,9 @@ export const defaultEmailShellConfig: EmailShellConfig = {
   accent: "blue",
   logoPath: "/brand/quotation-logo.png",
   companyName: "ANUGRAH PLASTIK",
-  tagline: "CETAK PLASTIK · BANDUNG",
+  tagline: "PLASTIC PRINTING · BANDUNG",
   contactEmail: "cs@anugrahplastik.com",
-  footerText: "Pesan ini dikirim dari layanan pelanggan Anugrah Plastik.",
+  footerText: "This message was sent by Anugrah Plastik customer service.",
 };
 
 function validShellText(value: unknown, fallback: string, limit: number) {

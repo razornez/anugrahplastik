@@ -74,12 +74,6 @@ const profileSchema = z
     profile.contacts.forEach((contact, index) => {
       if (newCustomer && contact.name.length < 2)
         context.addIssue({ code: "custom", path: ["contacts", index, "name"], message: "Nama PIC wajib diisi." });
-      if (newCustomer && !contact.email && !contact.phone)
-        context.addIssue({
-          code: "custom",
-          path: ["contacts", index, "email"],
-          message: "Isi email atau telepon PIC.",
-        });
     });
     if (newCustomer && !profile.billingAddress)
       context.addIssue({ code: "custom", path: ["billingAddress"], message: "Tambahkan alamat penagihan." });

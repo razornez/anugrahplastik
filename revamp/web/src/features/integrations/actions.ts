@@ -574,7 +574,11 @@ export async function prepareTransactionDocumentEmail(formData: FormData) {
   await validateDocumentEmailSource(database, documentSource, { to: [input.to], cc: [], bcc: [] }, input.subject);
   const { createDraft } = await import("./email-drafts");
   const template = await getActiveTemplate(
-    document.type === "quotation" ? "quotation" : document.type.startsWith("invoice") ? "invoice" : "delivery",
+    document.type === "quotation" || document.type === "purchase_order"
+      ? "quotation"
+      : document.type.startsWith("invoice")
+        ? "invoice"
+        : "delivery",
   );
   const draft = await createDraft(
     {

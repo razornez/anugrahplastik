@@ -86,7 +86,9 @@ for required in \
   app/public/brand/quotation-logo.png \
   app/drizzle/0048_transaction_delivery_polish.sql \
   app/drizzle/0049_transaction_file_cleanup.sql \
-  app/drizzle/0050_shipment_idempotency.sql; do
+  app/drizzle/0050_shipment_idempotency.sql \
+  app/drizzle/0051_production_result_note.sql \
+  app/drizzle/0052_template_html_source.sql; do
   test -s "$release_root/$required" || { echo "Missing release asset: $required" >&2; exit 1; }
 done
 test -s "$release_root/ops/preflight-vps.sh" || { echo 'Missing read-only VPS preflight.' >&2; exit 1; }

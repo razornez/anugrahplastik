@@ -6,6 +6,7 @@ import { TransactionListCacheCapture } from "@/components/transaction-list-cache
 import { TransactionListOutcome } from "@/components/transaction-list-outcome";
 import { getActiveCustomerCount, getTransactionPage } from "@/features/operations/service";
 import { requireOperationsAccess } from "@/features/operations/access";
+import { localQaRendererEnabled } from "@/features/operations/docgen-policy";
 import { transactionStatusLabel } from "@/features/operations/transaction-status";
 import { workspaceMoney } from "@/features/operations/transaction-workspace";
 import styles from "./transactions.module.css";
@@ -85,7 +86,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
       <AdminPageHeader
         title={query.view === "archive" ? "Arsip transaksi" : "Transaksi"}
         description="Kelola penawaran, tagihan, produksi, dan pengiriman pelanggan."
-        actions={<TransactionCreateForm customerCount={customerCount} />}
+        actions={<TransactionCreateForm customerCount={customerCount} testMode={localQaRendererEnabled()} />}
       />
       <nav aria-label="Status arsip transaksi" className={styles.archiveNav}>
         <Link aria-current={query.view === "archive" ? undefined : "page"} href="/admin/transactions">

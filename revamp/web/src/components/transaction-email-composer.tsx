@@ -216,12 +216,26 @@ export function TransactionEmailComposer({
   return (
     <>
       <button
-        aria-label={localQa ? "Kirim email (simulasi lokal, tidak terkirim)" : undefined}
-        className="transaction-email-trigger"
+        aria-label={
+          localQa ? "Kirim email (simulasi lokal, tidak terkirim)" : lastSend ? "Kirim ulang email" : "Kirim email"
+        }
+        className="transaction-icon-button transaction-icon-button--send"
         onClick={() => setOpen(true)}
+        title={lastSend ? "Kirim ulang email" : "Kirim email"}
         type="button"
       >
-        {lastSend ? "Kirim ulang" : "Kirim email"}
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="20"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="20"
+        >
+          <rect height="14" rx="2" width="18" x="3" y="5" />
+          <path d="m3.5 7 8.5 6.5L20.5 7" />
+        </svg>
       </button>
       {localQa ? <small className="transaction-email-local-note">Simulasi lokal · tidak terkirim</small> : null}
       {sent ? (
@@ -434,7 +448,7 @@ export function TransactionEmailComposer({
                       onChange={(event) => setAllowUnscanned(event.target.checked)}
                       type="checkbox"
                     />{" "}
-                    Izinkan pengiriman bila scanner lampiran sedang tidak tersedia
+                    Izinkan pengiriman bila scanner lampiran sedang tidak tersedia (dicatat di audit log)
                   </label>
                 </div>
               ) : (

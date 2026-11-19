@@ -12,6 +12,10 @@ import {
 } from "@/lib/database/schema";
 import { localQaRendererEnabled, type DocGenTemplateKind } from "./docgen-policy";
 import { documentTemplateKinds, documentTemplateLabels, type DocumentTemplateKind } from "./document-template-shared";
+import { defaultLabels, documentLabelCatalog, resolveLabels } from "./document-labels";
+import { TemplateHtmlError, templateVariables, validateTemplateHtml } from "./document-template-html";
+
+export { TemplateHtmlError } from "./document-template-html";
 import { defaultEmailShellConfig, parseEmailShellConfig } from "@/features/integrations/email-template-shell";
 
 export { documentTemplateKinds, documentTemplateLabels, type DocumentTemplateKind } from "./document-template-shared";
@@ -23,6 +27,24 @@ const common = {
   signatureLabel: z.string().trim().min(2).max(80),
 };
 
+/** One optional text field per fixed label; a blank value falls back to the default wording. */
+function labelFields(kind: DocumentTemplateKind) {
+  return Object.fromEntries(
+    documentLabelCatalog[kind].map((item) => [
+      item.key,
+      z
+        .string()
+        .trim()
+        .max(300)
+        .optional()
+        .transform((value) => value || item.text)
+        .refine((value) => !/{{|}}/.test(value), "Teks tidak boleh memuat tanda kurung kurawal ganda."),
+    ]),
+  ) as unknown as Record<never, never>;
+}
+
+const defaultQuotationClosing = "We hope to work with you. Thank you for your attention and the opportunity.";
+
 export const documentTemplateSchemas = {
   quotation: z.object({
     ...common,
@@ -31,21 +53,27 @@ export const documentTemplateSchemas = {
     payment: z.string().trim().min(2).max(700),
     leadTime: z.string().trim().min(2).max(700),
     notes: z.string().trim().max(1000),
+    // Older saved versions have no closing sentence, so they fall back to the standard English one.
+    closing: z.string().trim().max(600).default(defaultQuotationClosing),
+    ...labelFields("quotation"),
   }),
   invoice: z.object({
     ...common,
     paymentTerms: z.string().trim().min(2).max(700),
     footerNote: z.string().trim().max(700),
+    ...labelFields("invoice"),
   }),
   delivery: z.object({
     ...common,
     receiptInstruction: z.string().trim().min(2).max(700),
     notes: z.string().trim().max(1000),
+    ...labelFields("delivery"),
   }),
   handover: z.object({
     ...common,
     acceptanceStatement: z.string().trim().min(2).max(700),
     conditionNotes: z.string().trim().max(1000),
+    ...labelFields("handover"),
   }),
 } satisfies Record<DocumentTemplateKind, z.ZodType<Record<string, unknown>>>;
 
@@ -53,39 +81,44 @@ export type DocumentTemplateConfig = z.infer<(typeof documentTemplateSchemas)[Do
 
 export const defaultDocumentTemplateConfigs: Record<DocumentTemplateKind, Record<string, string | number>> = {
   quotation: {
-    title: "SURAT PENAWARAN",
-    opening: "Dengan hormat, berikut kami sampaikan penawaran untuk kebutuhan Anda.",
-    footer: "Dokumen ini diterbitkan secara elektronik oleh Anugrah Plastik.",
-    signatureLabel: "Hormat kami,",
+    title: "QUOTATION",
+    opening: "Dear Sir/Madam, please find our quotation for your requirements.",
+    footer: "This document is issued electronically by Anugrah Plastik.",
+    signatureLabel: "Yours sincerely,",
     validityDays: 7,
-    freight: "Disepakati terpisah.",
-    payment: "Uang muka 50%; pelunasan 50% setelah barang diterima.",
-    leadTime: "Pengerjaan dimulai setelah PO dan uang muka diterima.",
-    notes: "Drawing dan spesifikasi yang dilampirkan menjadi bagian dari penawaran ini.",
+    freight: "To be agreed separately.",
+    payment: "Down payment 50%; remaining 50% after the goods are received.",
+    leadTime: "Work starts after the PO and down payment are received.",
+    notes: "Attached drawings and specifications form part of this quotation.",
+    closing: defaultQuotationClosing,
+    ...defaultLabels("quotation"),
   },
   invoice: {
     title: "INVOICE",
-    opening: "Berikut rincian tagihan untuk pekerjaan yang telah disepakati.",
-    footer: "Mohon cantumkan nomor invoice saat melakukan konfirmasi pembayaran.",
-    signatureLabel: "Hormat kami,",
-    paymentTerms: "Pembayaran paling lambat pada tanggal jatuh tempo.",
-    footerNote: "Konfirmasi pembayaran melalui kontak resmi Anugrah Plastik.",
+    opening: "Below are the billing details for the agreed work.",
+    footer: "Please quote the invoice number when confirming payment.",
+    signatureLabel: "Yours sincerely,",
+    paymentTerms: "Payment is due by the due date.",
+    footerNote: "Confirm payment through the official Anugrah Plastik contacts.",
+    ...defaultLabels("invoice"),
   },
   delivery: {
-    title: "SURAT JALAN",
-    opening: "Mohon periksa barang dan kemasan pada saat penerimaan.",
-    footer: "Nama tercetak bukan tanda tangan atau bukti penerimaan. Bukti terima dicatat melalui STB.",
-    signatureLabel: "Penerima",
-    receiptInstruction: "Periksa jumlah dan kondisi barang sebelum menandatangani dokumen penerimaan.",
-    notes: "Laporkan selisih atau kerusakan kepada PIC transaksi.",
+    title: "DELIVERY NOTE",
+    opening: "Please check the goods and packaging on receipt.",
+    footer: "A printed name is not a signature or proof of receipt. Receipt is recorded through the handover receipt.",
+    signatureLabel: "Receiver",
+    receiptInstruction: "Check the quantity and condition of the goods before signing the receipt.",
+    notes: "Report any discrepancy or damage to the transaction PIC.",
+    ...defaultLabels("delivery"),
   },
   handover: {
-    title: "SURAT TERIMA BARANG",
-    opening: "Dokumen ini mencatat penyerahan dan penerimaan barang.",
-    footer: "Nama tercetak bukan tanda tangan. Unggah salinan bertanda tangan sebagai bukti penerimaan.",
-    signatureLabel: "Penerima",
-    acceptanceStatement: "Barang telah diperiksa berdasarkan jumlah dan kondisi yang tercantum.",
-    conditionNotes: "Catat setiap selisih, kerusakan, atau tindak lanjut yang diperlukan.",
+    title: "GOODS HANDOVER RECEIPT",
+    opening: "This document records the handover and receipt of goods.",
+    footer: "A printed name is not a signature. Upload the signed copy as proof of receipt.",
+    signatureLabel: "Receiver",
+    acceptanceStatement: "The goods have been checked against the quantity and condition listed.",
+    conditionNotes: "Record any discrepancy, damage, or required follow-up.",
+    ...defaultLabels("handover"),
   },
 };
 
@@ -116,7 +149,12 @@ function placeholderContract(html: string) {
   return [...new Set([...html.matchAll(/{{{?\s*([a-zA-Z0-9_.]+)\s*}?}}/g)].map((match) => match[1]))].sort();
 }
 
-export async function compileDocumentTemplate(kind: DocumentTemplateKind, input: unknown) {
+/** The saved version's own HTML when it was written by hand; standard versions are compiled from the file. */
+export function customHtmlOf(version: { htmlCustom: boolean; htmlSource: string | null } | null | undefined) {
+  return version?.htmlCustom && version.htmlSource ? version.htmlSource : undefined;
+}
+
+export async function compileDocumentTemplate(kind: DocumentTemplateKind, input: unknown, customHtml?: string | null) {
   const config = documentTemplateSchemas[kind].parse(input) as Record<string, string | number>;
   const database = getDatabase();
   const [layout] = database
@@ -130,13 +168,19 @@ export async function compileDocumentTemplate(kind: DocumentTemplateKind, input:
     : [];
   const sharedShell = parseEmailShellConfig(layout?.shellConfig ?? defaultEmailShellConfig);
   const original = await readFile(resolve(process.cwd(), "docs/templates", sourceFiles[kind]), "utf8");
+  if (customHtml) {
+    // Hand-written HTML replaces the standard template as a whole, so it is checked against the same rules.
+    const problems = validateTemplateHtml(kind, customHtml, new Set(templateVariables(original)));
+    if (problems.length) throw new TemplateHtmlError(problems);
+    return { config, html: customHtml, checksum: createHash("sha256").update(customHtml).digest("hex") };
+  }
   const originalFooter = original.match(/<footer>([\s\S]*?)<\/footer>/)?.[1].trim() ?? "";
   const opening = `<p class="document-template-opening">${escapeHtml(config.opening)}</p>`;
   const accents = { blue: "#0b5fbe", sky: "#087ea4", gold: "#9a6700" } as const;
   const accent = accents[sharedShell.accent];
   const sharedCss =
     ".document-template-opening{margin:0 0 14px;line-height:1.55}" +
-    "@media screen{body{padding:17mm 5mm 19mm!important}}" +
+    "@media screen{body{padding:24mm!important}}" +
     "header{background:#102b49!important;border-bottom:4px solid " +
     accent +
     "!important;border-radius:10px 10px 0 0;color:#fff!important;padding:18px 20px!important;min-height:76px}" +
@@ -153,7 +197,7 @@ export async function compileDocumentTemplate(kind: DocumentTemplateKind, input:
     "!important}";
   let compiled = original.replace("</style>", sharedCss + "</style>");
   compiled = compiled.replace(
-    /Spesialis injeksi plastik, spare part, rubber, logam, dan lain-lain/g,
+    /Specialist in plastic injection, spare parts, rubber, metal, and more/g,
     escapeHtml(sharedShell.tagline),
   );
   const titles: Record<DocumentTemplateKind, RegExp> = {
@@ -166,7 +210,10 @@ export async function compileDocumentTemplate(kind: DocumentTemplateKind, input:
     kind === "quotation"
       ? `<div class="letter-title">${escapeHtml(config.title)}</div>`
       : `<h1>${escapeHtml(config.title)}</h1>`;
-  compiled = compiled.replace(titles[kind], `${opening}${titleTag}`);
+  // The invoice title is the dynamic billing type ({{jenis_tagihan}}), so only the opening is inserted,
+  // just above the job heading. The other documents replace their fixed title.
+  if (kind === "invoice") compiled = compiled.replace("<h2>", `${opening}<h2>`);
+  else compiled = compiled.replace(titles[kind], `${opening}${titleTag}`);
   compiled = compiled.replace(
     /<footer>[\s\S]*?<\/footer>/,
     "<footer>" +
@@ -178,7 +225,11 @@ export async function compileDocumentTemplate(kind: DocumentTemplateKind, input:
       (originalFooter ? "<br />" + originalFooter : "") +
       "</footer>",
   );
-  if (kind === "quotation") compiled = compiled.replace("Hormat kami,", escapeHtml(config.signatureLabel));
+  // Every fixed wording is wrapped as <!--L:key-->default<!--/L-->; swap in the saved text for that key.
+  compiled = compiled.replace(/<!--L:(\w+)-->([\s\S]*?)<!--\/L-->/g, (_whole, key: string, fallback: string) => {
+    const value = config[key];
+    return typeof value === "string" || typeof value === "number" ? escapeHtml(value) : fallback;
+  });
   const before = placeholderContract(original);
   const after = placeholderContract(compiled);
   if (before.join("|") !== after.join("|")) throw new Error("Kontrak variabel dokumen berubah.");
@@ -213,6 +264,12 @@ export async function getActiveDocumentTemplate(kind: DocumentTemplateKind) {
     .where(and(eq(documentTemplateCatalogs.kind, kind), eq(documentTemplateVersions.status, "active")))
     .limit(1);
   return row?.version ?? null;
+}
+
+/** The wording to print: the owner's saved labels from the active template version, else the defaults. */
+export async function activeDocumentLabels(kind: DocumentTemplateKind) {
+  const active = await getActiveDocumentTemplate(kind);
+  return resolveLabels(kind, active?.config as Record<string, unknown> | null | undefined);
 }
 
 export async function resolveDocumentProviderTemplateId(kind: DocumentTemplateKind, fallback?: string) {
@@ -323,27 +380,56 @@ async function smokeRenderPdf(input: {
   }
 }
 
+// One sample row per document with the same columns the real render data produces.
+const sampleRows: Record<DocumentTemplateKind, string> = {
+  quotation:
+    "<tr><td>1</td><td>Spacer contoh</td><td>Moulding baru</td><td>PP</td><td>5.000 SET</td><td>Rp100</td><td>Rp500.000</td><td>Rp50.000 (10%)</td></tr>",
+  invoice:
+    '<tr><td>1</td><td>Spacer contoh</td><td>PP</td><td class="number">5.000</td><td>SET</td><td class="money">Rp100</td><td class="money">Rp500.000</td><td class="money">Rp50.000 (10%)</td></tr>',
+  delivery:
+    '<tr><td>1</td><td>Spacer contoh</td><td>PP</td><td class="number">5.000</td><td>SET</td><td class="packaging">10</td><td class="packaging">50 × 100 pcs</td><td>Barang baik</td></tr>',
+  handover:
+    "<tr><td>1</td><td>Spacer contoh</td><td>10</td><td>50 × 100 pcs</td><td>5.000 SET</td><td>5.000 SET</td><td>120</td><td>Barang baik</td></tr>",
+};
+
 function anonymousSmokeData(kind: DocumentTemplateKind, html: string): Record<string, string | boolean> {
   const data: Record<string, string | boolean> = { isDummy: false, isPreview: true };
-  for (const key of placeholderContract(html)) data[key] = "Belum tersedia";
+  for (const key of placeholderContract(html)) data[key] = "Not available";
   data.penerbit = "CV. ANUGRAHPLASTIK MANDIRI BANDUNG";
   data.logo =
     kind === "invoice"
       ? '<img src="/brand/quotation-logo.png" alt="Logo Anugrah Plastik" width="52" height="52" />'
       : "/brand/quotation-logo.png";
-  data.nama_pelanggan = "PT PELANGGAN CONTOH";
+  data.nama_pelanggan = "PT SAMPLE CUSTOMER";
   data.penerima = "PENERIMA CONTOH";
   data.pic_penerima = "Ibu Dewi";
-  data.alamat_penerima = "Jl. Industri Contoh No. 10, Bandung";
-  data.alamat_pelanggan = "Jl. Industri Contoh No. 10, Bandung";
-  data.alamat = "Jl. Industri Contoh No. 10, Bandung";
+  data.alamat_penerima =
+    "JL. INDUSTRI CONTOH NO. 10<br>DESA BANJARAN WETAN, KEC. BANJARAN<br>KAB. BANDUNG, PROV. JAWA BARAT";
+  data.alamat_pelanggan =
+    "JL. INDUSTRI CONTOH NO. 10\nDESA BANJARAN WETAN, KEC. BANJARAN\nKAB. BANDUNG, PROV. JAWA BARAT";
+  data.alamat = data.alamat_pelanggan;
   data.alamat_penerbit = "Bandung, Jawa Barat";
   data.email_penerbit = "cs@anugrahplastik.com";
   data.telepon_penerbit = "0812 2339 587";
   data.situs_penerbit = "anugrahplastik.com";
   data.tanggal = "14 Oktober 2026";
-  data.baris_barang =
-    "<tr><td>1</td><td>Barang contoh</td><td>1 pcs</td><td>Belum tersedia</td><td>Rp1.000</td><td>Rp1.000</td><td>Belum tersedia</td></tr>";
+  data.tanggal_kirim = "16 Oktober 2026";
+  data.nomor_po = "TANPA PO";
+  data.baris_barang = sampleRows[kind];
+  data.kepala_diskon = "<th>Discount</th>";
+  data.baris_diskon =
+    "<tr><td>Discount</td><td>-Rp50.000</td></tr><tr><td>Total Price After Discount</td><td>Rp450.000</td></tr>";
+  data.kepala_kemasan = '<th class="packaging">Sacks</th><th class="packaging">Plastic Packs</th>';
+  data.ringkasan = [
+    ["Total Price (DP 50%)", "Rp500.000"],
+    ["Discount", "Rp50.000"],
+    ["Total Price After Discount", "Rp450.000"],
+    ["DPP Nilai Lain", "Rp412.500"],
+    ["PPN 12% × DPP Nilai Lain", "Rp49.500"],
+  ]
+    .map(([label, value]) => `<tr><th>${label}</th><td>${value}</td></tr>`)
+    .join("")
+    .concat('<tr class="grand"><th>Grand Total DP</th><td>Rp499.500</td></tr>');
   const source = defaultDocumentTemplateConfigs[kind];
   Object.keys(source).forEach((key) => (data[key] = String(source[key])));
   return data;
@@ -354,16 +440,53 @@ function renderPreviewHtml(template: string, data: Record<string, string | boole
     data[key] ? body : "",
   );
   rendered = rendered.replace(/{{{\s*([a-zA-Z0-9_.]+)\s*}}}/g, (_, key: string) =>
-    String(data[key] ?? "Belum tersedia"),
+    String(data[key] ?? "Not available"),
   );
   rendered = rendered.replace(/{{\s*([a-zA-Z0-9_.]+)\s*}}/g, (_, key: string) =>
-    escapeHtml(data[key] ?? "Belum tersedia"),
+    escapeHtml(data[key] ?? "Not available"),
   );
   return rendered;
 }
 
-export async function renderAnonymousDocumentPreview(kind: DocumentTemplateKind, input: unknown) {
-  const compiled = await compileDocumentTemplate(kind, input);
+/** Variables the standard template uses; `raw` ones carry ready-made HTML and are written with three braces. */
+export async function standardTemplateVariables(kind: DocumentTemplateKind) {
+  const original = await readFile(resolve(process.cwd(), "docs/templates", sourceFiles[kind]), "utf8");
+  const raw = new Set([...original.matchAll(/{{{\s*([a-zA-Z0-9_.]+)\s*}}}/g)].map((match) => match[1]));
+  return templateVariables(original).map((name) => ({ name, raw: raw.has(name) }));
+}
+
+/** The standard template with the saved wording filled in; this is where the HTML editor starts. */
+export async function standardTemplateHtml(kind: DocumentTemplateKind, input: unknown) {
+  return (await compileDocumentTemplate(kind, input)).html;
+}
+
+/** Rendered preview of one saved version, with anonymous sample data. */
+export async function renderVersionPreview(versionId: string) {
+  const database = getDatabase();
+  if (!database) throw new Error("Database belum terhubung.");
+  const [version] = await database
+    .select()
+    .from(documentTemplateVersions)
+    .where(eq(documentTemplateVersions.id, versionId))
+    .limit(1);
+  if (!version || !documentTemplateKinds.includes(version.kind as DocumentTemplateKind)) return null;
+  const kind = version.kind as DocumentTemplateKind;
+  const html = version.htmlSource ?? (await compileDocumentTemplate(kind, version.config)).html;
+  return renderPreviewHtml(html, anonymousSmokeData(kind, html));
+}
+
+export async function renderAnonymousDocumentPreview(
+  kind: DocumentTemplateKind,
+  input: unknown,
+  customHtml?: string | null,
+) {
+  const compiled = await compileDocumentTemplate(kind, input, customHtml).catch((error: unknown) => {
+    if (error instanceof z.ZodError) {
+      const field = String(error.issues[0]?.path[0] ?? "");
+      throw new Error(`Isian "${field}" belum lengkap atau tidak valid. Periksa formulir di sebelah kiri.`);
+    }
+    throw error;
+  });
   const html = renderPreviewHtml(compiled.html, anonymousSmokeData(kind, compiled.html));
   if (html.includes("{{")) throw new Error("Pratinjau masih memiliki variabel yang belum dirender.");
   return html;
@@ -374,10 +497,12 @@ export async function activateDocumentTemplate(input: {
   config: unknown;
   actorId: string;
   restoredFromId?: string;
+  /** HTML written by hand in the editor; leave out to compile the standard template. */
+  htmlSource?: string | null;
 }) {
   const database = getDatabase();
   if (!database) throw new Error("Database belum terhubung.");
-  const compiled = await compileDocumentTemplate(input.kind, input.config);
+  const compiled = await compileDocumentTemplate(input.kind, input.config, input.htmlSource);
   const [latest] = await database
     .select({ version: documentTemplateVersions.version })
     .from(documentTemplateVersions)
@@ -391,6 +516,8 @@ export async function activateDocumentTemplate(input: {
       kind: input.kind,
       version,
       config: compiled.config,
+      htmlSource: compiled.html,
+      htmlCustom: Boolean(input.htmlSource),
       compiledChecksum: compiled.checksum,
       createdBy: input.actorId,
       restoredFromId: input.restoredFromId,
@@ -437,7 +564,7 @@ export async function republishActiveDocumentTemplates(actorId: string) {
     throw new Error(documentTemplateLabels[documentTemplateKinds[missingIndex]] + " belum memiliki versi aktif.");
   for (const [index, kind] of documentTemplateKinds.entries()) {
     const active = activeTemplates[index]!;
-    const compiled = await compileDocumentTemplate(kind, active.config);
+    const compiled = await compileDocumentTemplate(kind, active.config, customHtmlOf(active));
     const [latest] = await database
       .select({ version: documentTemplateVersions.version })
       .from(documentTemplateVersions)
@@ -451,6 +578,8 @@ export async function republishActiveDocumentTemplates(actorId: string) {
         kind,
         version,
         config: compiled.config,
+        htmlSource: compiled.html,
+        htmlCustom: active.htmlCustom,
         compiledChecksum: compiled.checksum,
         createdBy: actorId,
         restoredFromId: active.id,

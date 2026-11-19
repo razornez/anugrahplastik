@@ -7,7 +7,11 @@ import {
   documentTemplateKinds,
   documentTemplateLabels,
 } from "@/features/operations/document-templates";
-import { initializeDocumentCounter, saveAndActivateIssuer } from "@/features/operations/document-settings-actions";
+import {
+  initializeDocumentCounter,
+  saveAndActivateIssuer,
+  updateDocumentCounter,
+} from "@/features/operations/document-settings-actions";
 import { getInvoiceIssuer, invoiceIssuerIsReady } from "@/features/operations/invoice-settings";
 import { getSession } from "@/lib/auth/session";
 import { getDatabase } from "@/lib/database/client";
@@ -57,6 +61,7 @@ export default async function DocumentSettingsPage({
     error?: string;
     field?: string;
     kind?: string;
+    highest?: string;
     returnTo?: string;
   }>;
 }) {
@@ -94,11 +99,15 @@ export default async function DocumentSettingsPage({
         ? "Logo tidak dapat dibaca. Pilih salah satu logo resmi."
         : query.error === "counter-validation"
           ? "Nomor terakhir harus berupa angka 0 sampai 999999."
-          : query.error === "counter-exists"
-            ? "Nomor tahun ini sudah diatur dan tidak dapat direset dari halaman ini."
-            : query.error
-              ? "Perubahan belum dapat disimpan. Coba lagi."
-              : null;
+          : query.error === "counter-too-low"
+            ? `Nomor tidak boleh lebih kecil dari nomor yang sudah terbit (terakhir terbit: ${Number(query.highest) || 0}). Isi ${Number(query.highest) || 0} atau lebih besar.`
+            : query.error === "counter-missing"
+              ? "Nomor tahun ini belum diatur. Isi nomor terakhir lebih dulu."
+              : query.error === "counter-exists"
+                ? "Nomor tahun ini sudah diatur dan tidak dapat direset dari halaman ini."
+                : query.error
+                  ? "Perubahan belum dapat disimpan. Coba lagi."
+                  : null;
   return (
     <section className="admin-page document-settings-page">
       <AdminPageHeader
@@ -186,7 +195,10 @@ export default async function DocumentSettingsPage({
             <h2>Nomor urut {year}</h2>
           </div>
         </header>
-        <p>Setiap jenis dokumen memiliki urutannya sendiri. Nomor resmi baru diambil saat PDF pertama diterbitkan.</p>
+        <p>
+          Setiap jenis dokumen memiliki urutannya sendiri. Nomor resmi baru diambil saat PDF pertama diterbitkan. Nomor
+          bisa diubah, tetapi tidak boleh lebih kecil dari nomor yang sudah terbit.
+        </p>
         <div className="document-counter-list">
           {documentTemplateKinds.map((kind) => {
             const current = counters[kind];
@@ -197,14 +209,27 @@ export default async function DocumentSettingsPage({
                   <span>{documentTemplateLabels[kind]}</span>
                 </div>
                 {current ? (
-                  <div className="document-counter-values">
-                    <span>
-                      Terakhir <strong>{current.lastValue}</strong>
+                  <form action={updateDocumentCounter}>
+                    {returnTo ? <input name="returnTo" type="hidden" value={returnTo} /> : null}
+                    <input name="kind" type="hidden" value={kind} />
+                    <input name="year" type="hidden" value={year} />
+                    <label>
+                      Nomor terakhir
+                      <input
+                        aria-label={`Nomor terakhir ${documentTemplateLabels[kind]}`}
+                        defaultValue={current.lastValue}
+                        min="0"
+                        name="lastValue"
+                        required
+                        step="1"
+                        type="number"
+                      />
+                    </label>
+                    <button type="submit">Simpan</button>
+                    <span className="document-counter-next">
+                      Nomor berikutnya: <strong>{current.lastValue + 1}</strong>
                     </span>
-                    <span>
-                      Berikutnya <strong>{current.lastValue + 1}</strong>
-                    </span>
-                  </div>
+                  </form>
                 ) : (
                   <form action={initializeDocumentCounter}>
                     {returnTo ? <input name="returnTo" type="hidden" value={returnTo} /> : null}

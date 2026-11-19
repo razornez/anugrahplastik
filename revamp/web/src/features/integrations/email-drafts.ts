@@ -3,8 +3,6 @@ import { randomUUID, createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { and, eq, inArray, isNull, desc, sql } from "drizzle-orm";
 import { z } from "zod";
-import sharp from "sharp";
-import { PDFDocument } from "pdf-lib";
 import nodemailer from "nodemailer";
 import { getSession } from "@/lib/auth/session";
 import { getDatabase } from "@/lib/database/client";
@@ -29,6 +27,7 @@ import {
 } from "./email-templates";
 import { getEmailRecord, getMailboxSettings } from "./mail-service";
 import { validateDocumentEmailSource, type DocumentEmailSource } from "./document-email-source";
+import { unscannedAttachmentRefusal, verifiedAttachmentType } from "@/features/security/attachment-type";
 import { scanBytes } from "@/features/security/malware-scanner";
 import { issuePrivateDocumentLink, revokePrivateDocumentLinks } from "./private-download-links";
 import { privateFilePath } from "@/features/operations/private-storage";
@@ -89,6 +88,8 @@ type Snapshot = {
   localQa?: boolean;
   templateSnapshot?: DraftPayload["templateSnapshot"];
   privateDocumentLink?: { id: string; url: string; expiresAt: string };
+  /** Attachments the sender chose to send without a clean malware scan. */
+  unscanned?: { filename: string; sha256: string; scanStatus: string }[];
 };
 
 async function context() {
@@ -326,27 +327,15 @@ export async function uploadDraftFile(id: string, revision: number, filename: st
   const { database, user } = await accessibleDraft(id);
   if (!bytes.length || bytes.length > maxUploadBytes) throw new Error("Ukuran berkas harus 1 byte sampai 15 MB.");
   const name = filename.replace(/[\r\n"\\/\x00-\x1f]/g, "_").slice(0, 180);
-  let contentType = "application/octet-stream";
-  if (bytes.subarray(0, 5).toString() === "%PDF-") {
-    await PDFDocument.load(bytes);
-    contentType = "application/pdf";
-  } else {
-    try {
-      const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
-      const types: Record<string, string> = {
-        jpeg: "image/jpeg",
-        png: "image/png",
-        webp: "image/webp",
-        gif: "image/gif",
-        tiff: "image/tiff",
-      };
-      contentType = types[metadata.format ?? ""] ?? contentType;
-    } catch {
-      // Unknown extensions remain downloadable attachments and rely on malware scanning.
-    }
-  }
+  const verifiedType = await verifiedAttachmentType(bytes);
+  // A file that claims to be a PDF but does not parse is never accepted.
+  if (!verifiedType && bytes.subarray(0, 5).toString() === "%PDF-") throw new Error("PDF tidak valid.");
+  // Other formats stay download-only attachments and rely on malware scanning.
+  const contentType = verifiedType ?? "application/octet-stream";
   const scan = await scanBytes(bytes);
   if (scan.status === "malware") throw new Error("Lampiran ditolak karena terdeteksi berbahaya.");
+  // Without a clean scan only structurally verified PDFs and images may be attached.
+  if (scan.status !== "clean" && !verifiedType) throw new Error(unscannedAttachmentRefusal);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const [document] = await database
     .select({ id: transactionDocuments.id })
@@ -437,6 +426,9 @@ export async function prepareDraft(id: string, revision: number, allowUnscanned 
     throw new Error(
       "Pemindai lampiran belum tersedia. Centang konfirmasi pengiriman tanpa hasil scan untuk melanjutkan.",
     );
+  const unscanned = [...files, ...templateFiles]
+    .filter((file) => file.scanStatus !== "clean")
+    .map((file) => ({ filename: file.filename, sha256: file.sha256, scanStatus: file.scanStatus }));
   const attachments: Snapshot["attachments"] = files.map((file) => {
     const content = decryptSecret<{ source: string }>(file.contentCiphertext).source;
     if (createHash("sha256").update(Buffer.from(content, "base64")).digest("hex") !== file.sha256)
@@ -509,6 +501,7 @@ export async function prepareDraft(id: string, revision: number, allowUnscanned 
     localQa,
     templateSnapshot: payload.templateSnapshot,
     privateDocumentLink,
+    ...(unscanned.length ? { unscanned } : {}),
     ...(source?.messageId
       ? {
           inReplyTo: source.messageId,
@@ -657,6 +650,14 @@ export async function sendPreparedDraft(attemptId: string) {
       .where(and(eq(csEmailOutbox.id, attemptId), eq(csEmailOutbox.status, "prepared")))
       .returning({ id: csEmailOutbox.id });
     if (!claimed) throw new Error("Permintaan sudah diproses. Periksa Terkirim sebelum mencoba lagi.");
+    if (snapshot.unscanned?.length)
+      await tx.insert(auditLogs).values({
+        actorId: user.id,
+        action: "email_workspace.unscanned_send_authorized",
+        entityType: "email",
+        entityId: claimed.id,
+        metadata: { simulated: simulate, files: snapshot.unscanned },
+      });
     await tx.update(csEmailDrafts).set({ status: "processing" }).where(eq(csEmailDrafts.id, draft.id));
     return claimed;
   });

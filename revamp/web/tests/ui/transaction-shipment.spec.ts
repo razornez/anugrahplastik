@@ -93,18 +93,21 @@ test.afterAll(async () => {
   }
 });
 
-test("kemasan salah dijelaskan dekat item, lalu pengiriman disimpan sekali dengan snapshot", async ({ page }) => {
+test("kolom kemasan dapat diubah, lalu pengiriman disimpan sekali dengan snapshot", async ({ page }) => {
   test.skip(!created, "Database lokal diperlukan.");
   await page.goto(`/admin/transactions/${transactionId}?step=delivery`, { waitUntil: "networkidle" });
   const form = page.locator(".transaction-shipment-form").first();
   await expect(form.getByLabel("Jumlah dikirim: Spacer contoh")).toHaveValue("100");
   await expect(form.getByLabel("Pilih PIC dari data transaksi")).toHaveValue(contactId);
   await expect(form.getByLabel("Pilih alamat dari data transaksi")).toHaveValue(addressId);
-  await form.getByLabel("Pack / plastik").fill("2");
-  await form.getByLabel("Isi per pack (pcs)").fill("40");
-  await expect(form.getByRole("alert")).toContainText("80 pcs");
+  await form.getByLabel("Nama kolom kemasan 2").fill("Plastik");
+  await form.getByLabel("Plastik: Spacer contoh").fill("2 × 50 pcs");
+  await form.getByRole("button", { name: "Hapus kolom Karung" }).click();
+  await expect(form.getByLabel("Nama kolom kemasan 2")).toHaveCount(0);
+  await form.getByLabel("Nama kolom kemasan 1").fill("");
+  await expect(form.getByRole("alert")).toContainText("Nama kolom kemasan wajib diisi");
   await expect(form.getByRole("button", { name: "Siapkan pengiriman" })).toBeDisabled();
-  await form.getByLabel("Isi per pack (pcs)").fill("50");
+  await form.getByLabel("Nama kolom kemasan 1").fill("Plastik");
   await expect(form.getByRole("alert")).toHaveCount(0);
   await form.getByRole("button", { name: "Siapkan pengiriman" }).click();
   await expect(page.getByText("Pengiriman tersimpan")).toBeVisible();
@@ -127,9 +130,11 @@ test("kemasan salah dijelaskan dekat item, lalu pengiriman disimpan sekali denga
     expect(result.rows[0].planned_ship_at).not.toBeNull();
     expect(result.rows[0].shipped_at).toBeNull();
     expect(result.rows[0].recipient_name).toBe("Ibu Dewi");
-    expect(result.rows[0].delivery_address).toContain("Jl. Industri Contoh No. 10");
+    expect(result.rows[0].delivery_address.toUpperCase()).toContain("JL. INDUSTRI CONTOH NO. 10");
     expect(result.rows[0].delivery_details.recipientContactId).toBe(contactId);
     expect(result.rows[0].delivery_details.deliveryAddressId).toBe(addressId);
+    expect(result.rows[0].delivery_details.addressMode).toBe("custom");
+    expect(result.rows[0].delivery_details.packagingColumns).toEqual([{ key: "pack", label: "Plastik" }]);
     expect(Number(result.rows[0].quantity)).toBe(100);
   } finally {
     await client.end();

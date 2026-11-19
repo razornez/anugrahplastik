@@ -47,8 +47,8 @@ export async function validateDocumentEmailSource(
     document.version !== source.version ||
     document.checksum !== source.checksum ||
     !source.checksum ||
-    document.status !== "ready" ||
-    document.direction !== "outbound" ||
+    (document.status !== "ready" && !(document.type === "purchase_order" && document.status === "received")) ||
+    (document.direction !== "outbound" && document.type !== "purchase_order") ||
     !document.storagePath ||
     sendState === "pending" ||
     sendState === "uncertain" ||
@@ -56,7 +56,7 @@ export async function validateDocumentEmailSource(
   ) {
     throw new Error("Dokumen berubah atau sudah diproses. Periksa versi aktif dan status email di Transaksi.");
   }
-  if (!["quotation", "invoice_dp", "invoice_final", "delivery_note", "bast"].includes(document.type))
+  if (!["quotation", "invoice_dp", "invoice_final", "delivery_note", "bast", "purchase_order"].includes(document.type))
     throw new Error("Dokumen ini tidak dapat dikirim sebagai dokumen keluar.");
   if (!recipients.to.length || recipients.bcc.length || recipients.to.length + recipients.cc.length > 10)
     throw new Error("Isi penerima utama dan gunakan maksimal 10 alamat To serta CC.");
@@ -131,6 +131,9 @@ export async function validateDocumentEmailSource(
   if (!info.isFile() || info.size < 1 || info.size > 100 * 1024 * 1024)
     throw new Error("PDF tidak tersedia atau melebihi batas arsip 100 MB.");
   const bytes = await readFile(path);
+  // The attachment is always sent as a PDF, so a customer PO photo or scan in another format cannot be mailed.
+  if (document.type === "purchase_order" && bytes.subarray(0, 5).toString() !== "%PDF-")
+    throw new Error("Hanya PO berformat PDF yang dapat dikirim sebagai email.");
   if (createHash("sha256").update(bytes).digest("hex") !== source.checksum)
     throw new Error("Checksum PDF tidak sesuai. Pengiriman dihentikan.");
   return {

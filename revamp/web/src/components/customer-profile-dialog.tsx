@@ -667,7 +667,7 @@ export function CustomerProfileDialog({
                       />
                     </label>
                     <label>
-                      Email
+                      Email <small>(opsional)</small>
                       <input
                         aria-describedby={
                           state.fieldErrors?.[`contacts.${index}.email`]
@@ -688,7 +688,7 @@ export function CustomerProfileDialog({
                       ) : null}
                     </label>
                     <label>
-                      Telepon / WhatsApp
+                      Telepon / WhatsApp <small>(opsional)</small>
                       <input
                         inputMode="tel"
                         maxLength={32}

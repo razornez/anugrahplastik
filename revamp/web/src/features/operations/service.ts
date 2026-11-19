@@ -6,6 +6,7 @@ import {
   csEmails,
   customerContacts,
   customers,
+  deliveryNumberCounters,
   materials,
   moulds,
   productDesignFiles,
@@ -25,6 +26,9 @@ import { decodeTimeCursor, encodeTimeCursor } from "@/lib/pagination/cursor";
 import { calculateQuote } from "./quote-math";
 import { formatCustomerAddress, type TransactionCustomerSnapshot } from "./customer-profile";
 import { transactionWorkspace } from "./transaction-workspace";
+import { formatDeliveryNumber } from "./delivery-note";
+import { localQaRendererEnabled } from "./docgen-policy";
+import { jakartaYear } from "./quotation-letter";
 
 export const masterKinds = ["customers", "suppliers", "materials", "products", "moulds", "designs"] as const;
 export type MasterKind = (typeof masterKinds)[number];
@@ -304,7 +308,14 @@ export async function getMasterDirectoryPage(kind: MasterKind, query: DirectoryQ
 export async function getActiveCustomerCount() {
   const database = getDatabase();
   if (!database) return 0;
-  const [result] = await database.select({ total: count() }).from(customers).where(eq(customers.status, "active"));
+  const [result] = await database
+    .select({ total: count() })
+    .from(customers)
+    .where(
+      localQaRendererEnabled()
+        ? and(eq(customers.status, "active"), ilike(customers.email, "%@example.invalid"))
+        : eq(customers.status, "active"),
+    );
   return Number(result?.total ?? 0);
 }
 
@@ -721,7 +732,8 @@ export async function getTransactionDetail(id: string) {
             and(
               sql`${csEmails.linkedTransactionId} is null`,
               or(
-                eq(csEmails.fromAddress, header.customerEmail ?? ""),
+                // Email is optional for customers; never match messages with an empty sender.
+                header.customerEmail?.trim() ? eq(csEmails.fromAddress, header.customerEmail) : undefined,
                 ilike(csEmails.subject, `%${header.referenceNo}%`),
               ),
             ),
@@ -829,4 +841,15 @@ export async function getTransactionDetail(id: string) {
       overpaymentAmount: Number(workspace.overpayment ?? 0),
     },
   };
+}
+
+/** The next official surat jalan number, shown as a hint only; nothing is reserved until a PDF is issued. */
+export async function suggestedDeliveryNumber(now = new Date()) {
+  const database = getDatabase();
+  if (!database) return "";
+  const [counter] = await database
+    .select({ lastValue: deliveryNumberCounters.lastValue })
+    .from(deliveryNumberCounters)
+    .where(eq(deliveryNumberCounters.referenceYear, jakartaYear(now)));
+  return counter ? formatDeliveryNumber(counter.lastValue + 1, now) : "";
 }

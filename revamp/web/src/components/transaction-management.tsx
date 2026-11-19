@@ -1,5 +1,6 @@
 "use client";
 
+import { SubmitButton } from "@/components/submit-button";
 import { useActionState, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useRouter } from "next/navigation";
@@ -81,9 +82,9 @@ export function TransactionTitleEditor({ id, title }: { id: string; title: strin
         <button disabled={pending} onClick={close} type="button">
           Batal
         </button>
-        <button className="admin-primary-button" disabled={pending || draft.trim().length < 2} type="submit">
+        <SubmitButton className="admin-primary-button" disabled={draft.trim().length < 2} pending={pending}>
           {pending ? "Menyimpan…" : "Simpan"}
-        </button>
+        </SubmitButton>
       </div>
     </form>
   );
@@ -197,7 +198,7 @@ export function TransactionManagement({
             >
               <input name="transactionId" type="hidden" value={id} />
               <input name="archive" type="hidden" value={archived ? "no" : "yes"} />
-              <button type="submit">{archived ? "Pulihkan transaksi" : "Arsipkan transaksi"}</button>
+              <SubmitButton>{archived ? "Pulihkan transaksi" : "Arsipkan transaksi"}</SubmitButton>
             </form>
             {isAdmin && deletionImpact ? (
               <Dialog.Root open={deleteOpen} onOpenChange={setDeleteOpen}>
@@ -291,14 +292,12 @@ export function TransactionManagement({
                         ) : null}
                         <div className="transaction-delete-dialog__actions">
                           <Dialog.Close type="button">Batal</Dialog.Close>
-                          <button
-                            disabled={
-                              deleting || deletionImpact.uncertain || !confirmed || typedReference !== referenceNo
-                            }
-                            type="submit"
+                          <SubmitButton
+                            pending={deleting}
+                            disabled={deletionImpact.uncertain || !confirmed || typedReference !== referenceNo}
                           >
                             {deleting ? "Menghapus…" : "Hapus permanen"}
-                          </button>
+                          </SubmitButton>
                         </div>
                       </form>
                     </Dialog.Content>

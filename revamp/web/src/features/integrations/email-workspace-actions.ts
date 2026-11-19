@@ -73,7 +73,8 @@ export async function createTransactionEmailDraft(input: {
   )
     throw new Error("Konfirmasi pengiriman untuk transaksi milik PIC lain terlebih dahulu.");
   const key =
-    record.document.type === "quotation"
+    // A customer PO has no template of its own; it is mailed with the quotation wording.
+    record.document.type === "quotation" || record.document.type === "purchase_order"
       ? "quotation"
       : record.document.type.startsWith("invoice")
         ? "invoice"

@@ -7937,6 +7937,11 @@ body:has(.admin-shell[data-theme="dark"]) .customer-profile-address legend {
   position: relative;
   display: block;
 }
+/* The real <input> is stretched over the cells with position:absolute, so every PIN field needs its own
+   positioned box. Without it the invisible input covers the whole page and swallows every click. */
+.pin-input {
+  position: relative;
+}
 .pin-input-wrap {
   display: grid;
   gap: 4px;
@@ -8457,9 +8462,50 @@ body:has(.admin-shell[data-theme="dark"]) .customer-profile-address legend {
 
 .document-template-editor-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.85fr);
-  gap: 20px;
+  grid-template-columns: minmax(280px, var(--template-split, 0.55fr)) 16px minmax(280px, var(--template-rest, 0.45fr));
+  gap: 0;
   align-items: start;
+}
+.document-template-splitter {
+  position: sticky;
+  top: 16px;
+  align-self: stretch;
+  min-height: 240px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.document-template-splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 6px;
+  border-radius: 2px;
+  background: var(--admin-line);
+  transition: background 120ms ease;
+}
+.document-template-splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 36px;
+  border-inline: 2px dotted var(--admin-muted);
+  transform: translate(-50%, -50%);
+}
+.document-template-splitter:hover::before,
+.document-template-splitter:focus-visible::before {
+  background: var(--admin-focus);
+}
+.document-template-splitter:focus-visible {
+  outline: 2px solid var(--admin-focus);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.document-template-editor-form {
+  padding-inline-end: 8px;
+}
+.document-template-preview-column {
+  padding-inline-start: 8px;
 }
 .document-template-editor-form,
 .document-template-preview-column {
@@ -8729,6 +8775,9 @@ body:has(.admin-shell[data-theme="dark"]) .customer-profile-address legend {
 }
 
 @media (max-width: 820px) {
+  .document-template-splitter {
+    display: none;
+  }
   .document-template-editor-layout {
     grid-template-columns: 1fr;
   }
@@ -9470,5 +9519,1755 @@ body:has(.admin-shell[data-theme="dark"]) .customer-profile-address legend {
     .admin-shell .customer-document-profile-form :is(input:not([type="checkbox"]), textarea):focus {
       font-size: 16px;
     }
+  }
+}
+
+/* Quotation items: phones keep one card per item; wide screens show one spreadsheet-like row per item. */
+.admin-shell .transaction-flow-page .transaction-quote-editor__head,
+.admin-shell .transaction-flow-page .transaction-quote-editor__remove-icon {
+  display: none;
+}
+@media (min-width: 900px) {
+  .admin-shell .transaction-flow-page .transaction-quote-editor__sheet {
+    --quote-columns: 26px minmax(170px, 2.2fr) minmax(84px, 1fr) minmax(84px, 1fr) 76px 60px 112px 116px 118px 92px
+      158px 34px;
+    overflow-x: auto;
+    border: 1px solid var(--admin-line);
+    border-radius: 12px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line {
+    display: grid;
+    grid-template-columns: var(--quote-columns);
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 1190px;
+    padding: 6px 8px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head {
+    border-bottom: 1px solid var(--admin-line);
+    background: var(--admin-field);
+    color: var(--admin-ink);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__lines {
+    gap: 0;
+    counter-reset: quote-line;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line {
+    counter-increment: quote-line;
+    border: 0;
+    border-bottom: 1px solid var(--admin-line);
+    border-radius: 0;
+    background: transparent;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line:last-child {
+    border-bottom: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line::before {
+    content: counter(quote-line);
+    grid-column: 1;
+    grid-row: 1;
+    color: var(--admin-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  /* The header row names the columns, so per-field labels stay available to screen readers only. */
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line legend,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col] {
+    grid-row: 1;
+    min-width: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="2"] {
+    grid-column: 2;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="3"] {
+    grid-column: 3;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="4"] {
+    grid-column: 4;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="5"] {
+    grid-column: 5;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="6"] {
+    grid-column: 6;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="7"] {
+    grid-column: 7;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="8"] {
+    grid-column: 8;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="9"] {
+    grid-column: 9;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="10"] {
+    grid-column: 10;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="11"] {
+    grid-column: 11;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="12"] {
+    grid-column: 12;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line :is(input, select) {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__line-total {
+    min-height: 0;
+    align-self: center;
+    border: 0;
+    padding: 0 4px;
+    background: transparent;
+    text-align: right;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line-total strong {
+    font-size: 13px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__note,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__legacy {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove {
+    justify-self: center;
+    width: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__remove-icon {
+    display: inline;
+    font-size: 16px;
+    line-height: 1;
+  }
+}
+
+/* Autosave status next to the save button. */
+.admin-shell .transaction-flow-page .transaction-quote-editor__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.admin-shell .transaction-autosave {
+  color: var(--admin-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.admin-shell .transaction-autosave[data-state="saved"] {
+  color: var(--admin-success, #1f8a4c);
+}
+.admin-shell .transaction-autosave[data-state="saved"]::before {
+  content: "✓ ";
+}
+.admin-shell .transaction-autosave:is([data-state="error"], [data-state="invalid"]) {
+  color: #b42318;
+}
+
+/* Autosave status placement: beside the heading (top) and under the table, so it is seen while editing. */
+.admin-shell .transaction-flow-page .transaction-quote-editor__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.admin-shell .transaction-autosave:empty {
+  display: none;
+}
+.admin-shell .transaction-autosave--top {
+  align-self: center;
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--admin-field);
+}
+.admin-shell .transaction-autosave--top[data-state="saved"] {
+  background: rgba(31, 138, 76, 0.12);
+}
+.admin-shell .transaction-autosave--top:is([data-state="error"], [data-state="invalid"]) {
+  background: rgba(180, 35, 24, 0.1);
+}
+/* Collapsible sections in a transaction (edit details, upload, add row, history...): the title is a
+   tinted bar and the +/- is a solid round button, so they cannot be missed. */
+.admin-shell .transaction-flow-page :is(.transaction-flow-details, .transaction-flow-aside details) > summary {
+  min-height: 48px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--admin-blue, #1767d1) 38%, transparent);
+  border-left: 4px solid var(--admin-blue, #1767d1);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--admin-blue, #1767d1) 9%, var(--admin-surface, #fff));
+  color: var(--admin-blue, #1767d1);
+  font-weight: 700;
+  list-style: none;
+  transition:
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.admin-shell
+  .transaction-flow-page
+  :is(.transaction-flow-details, .transaction-flow-aside details)
+  > summary::-webkit-details-marker {
+  display: none;
+}
+.admin-shell .transaction-flow-page :is(.transaction-flow-details, .transaction-flow-aside details) > summary:hover {
+  background: color-mix(in srgb, var(--admin-blue, #1767d1) 16%, var(--admin-surface, #fff));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--admin-blue, #1767d1) 22%, transparent);
+}
+.admin-shell
+  .transaction-flow-page
+  :is(.transaction-flow-details, .transaction-flow-aside details)
+  > summary:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--admin-blue, #1767d1) 55%, transparent);
+  outline-offset: 2px;
+}
+.admin-shell .transaction-flow-page :is(.transaction-flow-details, .transaction-flow-aside details)[open] > summary {
+  border-color: var(--admin-blue, #1767d1);
+  background: color-mix(in srgb, var(--admin-blue, #1767d1) 15%, var(--admin-surface, #fff));
+}
+.admin-shell .transaction-flow-page :is(.transaction-flow-details, .transaction-flow-aside details) > summary::after {
+  content: "+";
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--admin-blue, #1767d1);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+.admin-shell
+  .transaction-flow-page
+  :is(.transaction-flow-details, .transaction-flow-aside details)[open]
+  > summary::after {
+  content: "−";
+}
+
+/* Quotation items as a spreadsheet: thin grid lines, borderless cells, row headers, an active-cell frame. */
+@media (min-width: 900px) {
+  .admin-shell .transaction-flow-page .transaction-quote-editor__sheet {
+    --quote-columns: 30px minmax(120px, 2.4fr) minmax(60px, 1fr) minmax(60px, 1fr) 64px 54px 100px 104px 100px 88px
+      minmax(118px, 1.4fr) 30px;
+    --quote-grid: color-mix(in srgb, var(--admin-ink, #18212d) 22%, transparent);
+    --quote-head: color-mix(in srgb, var(--admin-ink, #18212d) 7%, var(--admin-surface, #fff));
+    border: 1px solid var(--quote-grid);
+    border-radius: 3px;
+    background: var(--admin-surface, #fff);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line {
+    gap: 0;
+    min-width: 920px;
+    padding: 0;
+    align-items: stretch;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head {
+    border-bottom: 1px solid var(--quote-grid);
+    background: var(--quote-head);
+    color: color-mix(in srgb, var(--admin-ink, #18212d) 78%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head > span {
+    padding: 7px 8px;
+    border-right: 1px solid var(--quote-grid);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head > span:last-child {
+    border-right: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line {
+    border-bottom: 1px solid var(--quote-grid);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line:hover {
+    background: color-mix(in srgb, var(--admin-blue, #1767d1) 4%, transparent);
+  }
+  /* Row number: the grey row header of a spreadsheet. */
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line::before {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-right: 1px solid var(--quote-grid);
+    background: var(--quote-head);
+    font-size: 12px;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col] {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-height: 34px;
+    margin: 0;
+    padding: 0;
+    border-right: 1px solid var(--quote-grid);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="12"] {
+    border-right: 0;
+  }
+  .admin-shell
+    .transaction-flow-page
+    .transaction-quote-editor
+    .transaction-quote-editor__line
+    :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+    width: 100%;
+    height: 100%;
+    min-height: 34px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: 13px;
+  }
+  /* The active cell gets a frame, like a selected cell in a spreadsheet. */
+  .admin-shell
+    .transaction-flow-page
+    .transaction-quote-editor
+    .transaction-quote-editor__line
+    :is(input:not([type="checkbox"]):not([type="radio"]), select):focus {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--admin-blue, #1767d1);
+    outline-offset: -2px;
+    background: var(--admin-surface, #fff);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line ::placeholder {
+    color: color-mix(in srgb, var(--admin-ink, #18212d) 40%, transparent);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="5"] input,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="7"] input,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line > [data-col="10"] input {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__line-total {
+    justify-content: flex-end;
+    padding: 0 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__line-total strong {
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove {
+    width: 100%;
+    min-height: 34px;
+    border: 0 !important;
+    border-radius: 0;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--admin-ink, #18212d) 55%, transparent) !important;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove:hover {
+    background: rgba(180, 35, 24, 0.1) !important;
+    color: #b42318 !important;
+  }
+}
+
+/* Excel palette for the quotation sheet (light theme): neutral grey grid and headers, green active cell.
+   The dark theme keeps colours derived from the admin theme so it stays readable. */
+@media (min-width: 900px) {
+  .admin-shell .transaction-flow-page .transaction-quote-editor__sheet {
+    --quote-grid: #d4d4d4;
+    --quote-head: #f3f3f3;
+    --quote-head-ink: #444444;
+    --quote-active: #217346;
+    background: #ffffff;
+  }
+  .admin-shell[data-theme="dark"] .transaction-flow-page .transaction-quote-editor__sheet {
+    --quote-grid: color-mix(in srgb, var(--admin-ink, #e8edf3) 22%, transparent);
+    --quote-head: color-mix(in srgb, var(--admin-ink, #e8edf3) 9%, var(--admin-surface, #1b2330));
+    --quote-head-ink: color-mix(in srgb, var(--admin-ink, #e8edf3) 80%, transparent);
+    --quote-active: #3fb27f;
+    background: var(--admin-surface, #1b2330);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__head {
+    color: var(--quote-head-ink);
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line::before {
+    color: var(--quote-head-ink);
+  }
+  .admin-shell
+    .transaction-flow-page
+    .transaction-quote-editor
+    .transaction-quote-editor__line
+    :is(input:not([type="checkbox"]):not([type="radio"]), select):focus {
+    outline-color: var(--quote-active);
+    background: transparent;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line:hover {
+    background: color-mix(in srgb, var(--quote-active) 4%, transparent);
+  }
+}
+
+/* Delete item: a trash can icon instead of a tiny "x". Phones keep the text button. */
+@media (min-width: 900px) {
+  .admin-shell .transaction-flow-page .transaction-quote-editor__remove-icon {
+    display: block;
+    width: 18px;
+    height: 18px;
+    margin: auto;
+    font-size: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove {
+    display: grid;
+    place-items: center;
+    color: #6b7280 !important;
+    cursor: pointer;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove:hover,
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove:focus-visible {
+    background: rgba(220, 38, 38, 0.12) !important;
+    color: #dc2626 !important;
+  }
+  .admin-shell .transaction-flow-page .transaction-quote-editor__line .transaction-quote-editor__remove:focus-visible {
+    outline: 2px solid #dc2626;
+    outline-offset: -2px;
+  }
+}
+
+/* "Buat tagihan baru" as a spreadsheet, like the quotation items: one input row under column titles,
+   a grid-lined preview of the items, and a ruled summary. Phones keep stacked, labelled fields. */
+.admin-shell .transaction-flow-page .transaction-invoice-form {
+  --inv-grid: #d4d4d4;
+  --inv-head: #f3f3f3;
+  --inv-head-ink: #444444;
+  --inv-active: #217346;
+}
+.admin-shell[data-theme="dark"] .transaction-flow-page .transaction-invoice-form {
+  --inv-grid: color-mix(in srgb, var(--admin-ink, #e8edf3) 22%, transparent);
+  --inv-head: color-mix(in srgb, var(--admin-ink, #e8edf3) 9%, var(--admin-surface, #1b2330));
+  --inv-head-ink: color-mix(in srgb, var(--admin-ink, #e8edf3) 80%, transparent);
+  --inv-active: #3fb27f;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-sheet__head {
+  display: none;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-sheet__row {
+  display: grid;
+  gap: 10px;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-sheet__terms {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-sheet__static {
+  color: var(--admin-muted);
+  font-size: 13px;
+}
+
+/* Items preview: a plain grid table at every width, scrolling sideways when the screen is narrow. */
+.admin-shell .transaction-flow-page .transaction-invoice-preview__sheet {
+  overflow-x: auto;
+  margin-top: 8px;
+  border: 1px solid var(--inv-grid);
+  border-radius: 3px;
+  background: var(--admin-surface, #fff);
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview__sheet table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview__sheet :is(th, td) {
+  padding: 6px 8px;
+  border: 1px solid var(--inv-grid);
+  text-align: left;
+  vertical-align: middle;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview__sheet thead th {
+  background: var(--inv-head);
+  color: var(--inv-head-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview__sheet tbody td:first-child {
+  background: var(--inv-head);
+  color: var(--inv-head-ink);
+  text-align: center;
+}
+.admin-shell
+  .transaction-flow-page
+  .transaction-invoice-preview__sheet
+  :is(th, td):nth-child(n + 4):nth-child(-n + 8):not(:nth-child(5)) {
+  text-align: right;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dl {
+  width: min(100%, 460px);
+  margin: 10px 0 0 auto;
+  border: 1px solid var(--inv-grid);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--inv-grid);
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dl > div:last-child {
+  border-bottom: 0;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dt {
+  padding: 7px 10px;
+  border-right: 1px solid var(--inv-grid);
+  background: var(--inv-head);
+  color: var(--inv-head-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dd {
+  min-width: 130px;
+  margin: 0;
+  padding: 7px 10px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dl > .transaction-invoice-preview__due {
+  border-top: 2px solid var(--admin-ink, #18212d);
+}
+.admin-shell .transaction-flow-page .transaction-invoice-preview dl > .transaction-invoice-preview__due :is(dt, dd) {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+@media (min-width: 900px) {
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet {
+    border: 1px solid var(--inv-grid);
+    border-radius: 3px;
+    background: var(--admin-surface, #fff);
+    overflow: hidden;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__head,
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__row {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.3fr) minmax(200px, 1.4fr) minmax(150px, 1fr) minmax(150px, 1fr);
+    gap: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__head {
+    border-bottom: 1px solid var(--inv-grid);
+    background: var(--inv-head);
+    color: var(--inv-head-ink);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__head > span {
+    padding: 7px 8px;
+    border-right: 1px solid var(--inv-grid);
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__head > span:last-child,
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__row > :last-child {
+    border-right: 0;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__row > * {
+    display: flex;
+    align-items: center;
+    min-height: 38px;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    border-right: 1px solid var(--inv-grid);
+  }
+  /* Field names live in the header row; they stay available to screen readers. */
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__static {
+    padding: 0 8px;
+  }
+  .admin-shell
+    .transaction-flow-page
+    .transaction-invoice-form
+    .transaction-invoice-sheet
+    :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    width: 100%;
+    min-height: 38px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: 13px;
+  }
+  .admin-shell
+    .transaction-flow-page
+    .transaction-invoice-form
+    .transaction-invoice-sheet
+    :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--inv-active);
+    outline-offset: -2px;
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__terms {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 0;
+    margin: 0;
+    border-top: 1px solid var(--inv-grid);
+  }
+  .admin-shell .transaction-flow-page .transaction-invoice-sheet__termslabel {
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    border-right: 1px solid var(--inv-grid);
+    background: var(--inv-head);
+    color: var(--inv-head-ink);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .admin-shell
+    .transaction-flow-page
+    .transaction-invoice-form
+    .transaction-invoice-sheet
+    .transaction-invoice-sheet__terms
+    textarea {
+    min-height: 56px;
+    padding: 8px;
+    resize: vertical;
+  }
+}
+
+/* Icon buttons in the transaction document list: eye = view, message = email. */
+.admin-shell .transaction-icon-button {
+  --icon-color: var(--admin-blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1.5px solid color-mix(in srgb, var(--icon-color) 55%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--icon-color) 12%, var(--admin-surface));
+  padding: 0;
+  color: var(--icon-color);
+  font: 700 12px/1 var(--admin-font);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+.admin-shell .transaction-icon-button svg {
+  transition: transform 160ms ease;
+}
+.admin-shell .transaction-icon-button--labelled {
+  width: auto;
+  padding-inline: 14px;
+}
+/* One color per action so the three buttons are told apart at a glance. */
+.admin-shell .transaction-icon-button--view {
+  --icon-color: var(--admin-blue);
+}
+.admin-shell .transaction-icon-button--reissue {
+  --icon-color: #b45309;
+}
+.admin-shell .transaction-icon-button--send {
+  --icon-color: #0f766e;
+}
+.admin-shell[data-theme="dark"] .transaction-icon-button--reissue {
+  --icon-color: #fbbf24;
+}
+.admin-shell[data-theme="dark"] .transaction-icon-button--send {
+  --icon-color: #5eead4;
+}
+@media (prefers-color-scheme: dark) {
+  .admin-shell:not([data-theme="light"]) .transaction-icon-button--reissue {
+    --icon-color: #fbbf24;
+  }
+  .admin-shell:not([data-theme="light"]) .transaction-icon-button--send {
+    --icon-color: #5eead4;
+  }
+}
+@media (hover: hover) {
+  .admin-shell .transaction-icon-button:hover:not(:disabled) {
+    border-color: var(--icon-color);
+    background: var(--icon-color);
+    color: var(--admin-surface);
+    box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--icon-color) 80%, transparent);
+    transform: translateY(-2px);
+  }
+  .admin-shell .transaction-icon-button--view:hover:not(:disabled) svg {
+    transform: scale(1.15);
+  }
+  .admin-shell .transaction-icon-button--reissue:hover:not(:disabled) svg {
+    transform: rotate(-180deg);
+  }
+  .admin-shell .transaction-icon-button--send:hover:not(:disabled) svg {
+    transform: translateY(-1px) rotate(-6deg);
+  }
+}
+.admin-shell .transaction-icon-button:active:not(:disabled) {
+  border-color: var(--icon-color);
+  background: color-mix(in srgb, var(--icon-color) 82%, #000);
+  color: var(--admin-surface);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28);
+  transform: translateY(0) scale(0.93);
+}
+.admin-shell .transaction-icon-button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--icon-color) 45%, transparent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell .transaction-icon-button,
+  .admin-shell .transaction-icon-button svg {
+    transition: none;
+  }
+  .admin-shell .transaction-icon-button:hover:not(:disabled),
+  .admin-shell .transaction-icon-button:hover:not(:disabled) svg {
+    transform: none;
+  }
+}
+
+/* PDF viewer modal. */
+.document-viewer-overlay {
+  position: fixed;
+  z-index: 130;
+  inset: 0;
+  background: rgba(14, 10, 20, 0.55);
+  animation: admin-fade-in 160ms ease-out;
+}
+.document-viewer {
+  position: fixed;
+  z-index: 131;
+  inset: 3vh 0 auto;
+  margin-inline: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(1100px, 96vw);
+  height: 94vh;
+  overflow: hidden;
+  border: 1px solid var(--admin-line);
+  border-radius: 14px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  box-shadow: 0 30px 80px -30px rgba(15, 9, 22, 0.6);
+}
+.document-viewer > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--admin-line);
+  padding: 10px 12px 10px 16px;
+}
+.document-viewer > header > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.document-viewer > header h2 {
+  margin: 0;
+  overflow: hidden;
+  font: 700 16px/1.3 var(--admin-font-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.document-viewer > header p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--admin-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.document-viewer > header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  padding-inline: 12px;
+  color: var(--admin-blue);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.document-viewer__close {
+  width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--admin-field-muted);
+  color: var(--admin-ink);
+  font-size: 24px;
+  cursor: pointer;
+}
+.document-viewer__body {
+  position: relative;
+  min-height: 0;
+  background: var(--admin-field-muted);
+}
+.document-viewer__body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.document-viewer__body img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.document-viewer__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--admin-muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+.document-viewer > footer {
+  border-top: 1px solid var(--admin-line);
+  padding: 8px 16px;
+  color: var(--admin-muted);
+  font-size: 11px;
+}
+@media (max-width: 640px) {
+  .document-viewer {
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  .document-viewer > header a {
+    padding-inline: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-viewer-overlay {
+    animation: none;
+  }
+}
+.document-counter-row .document-counter-next {
+  align-self: center;
+  color: var(--admin-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.document-counter-row .document-counter-next strong {
+  color: var(--admin-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editable fixed wording of a PDF template. */
+.document-template-labels {
+  margin-top: 18px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  padding: 4px 14px 14px;
+}
+.document-template-labels > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--admin-focus);
+  font-weight: 700;
+  cursor: pointer;
+}
+.document-template-labels > p {
+  margin: 0 0 8px;
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.document-template-labels fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--admin-line);
+  padding: 10px 0 0;
+}
+.document-template-labels legend {
+  padding: 0 8px 0 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.document-template-labels label {
+  display: grid;
+  gap: 3px;
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+
+/* One compact payment form: amount and note side by side, the proof underneath. */
+.transaction-payment-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.transaction-payment-form > .transaction-payment-form__file,
+.transaction-payment-form > button,
+.transaction-payment-form > p {
+  grid-column: 1 / -1;
+}
+.transaction-payment-form__ok {
+  margin: 0;
+  color: var(--admin-success);
+  font-size: 13px;
+}
+.transaction-payment-form__hint {
+  color: var(--admin-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.transaction-flow-note {
+  margin: 0;
+  border-radius: 10px;
+  background: var(--admin-soft-blue);
+  padding: 8px 12px;
+  color: var(--admin-ink);
+  font-size: 13px;
+}
+.transaction-flow-note a {
+  color: var(--admin-blue);
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .transaction-payment-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Template editor: basic settings or hand-written HTML. */
+.document-template-editor-left {
+  min-width: 0;
+}
+.document-template-modes {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 4px;
+  margin-bottom: 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  padding: 4px;
+}
+.document-template-modes button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  padding-inline: 14px;
+  color: var(--admin-muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+.document-template-modes button[aria-selected="true"] {
+  background: var(--admin-soft-blue);
+  color: var(--admin-focus);
+}
+.document-template-html-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.document-template-html-tools select,
+.document-template-html-tools button {
+  min-height: 40px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  background: var(--admin-surface);
+  padding-inline: 12px;
+  color: var(--admin-focus);
+  font: 700 12px/1 var(--admin-font);
+}
+.document-template-html-tools > span {
+  margin-inline-start: auto;
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+.document-template-editor-form .document-template-html-area {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 520px;
+  max-height: 78vh;
+  resize: vertical;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  background: var(--admin-field);
+  padding: 12px;
+  color: var(--admin-ink);
+  font:
+    12.5px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+.document-template-html-help {
+  margin: 8px 0 0;
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.document-template-history > div > div {
+  align-items: center;
+}
+
+/* Visual (GrapesJS) template editor. */
+.document-template-visual {
+  position: relative;
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+}
+.document-template-visual__status {
+  margin: 0;
+  padding: 24px;
+  color: var(--admin-muted);
+  text-align: center;
+}
+.document-template-visual .gjs-editor-cont {
+  min-height: 720px;
+}
+
+/* The admin theme styles every select, input and button; the page editor brings its own panels. */
+.document-template-visual .gjs-editor-cont :is(select, input, button, textarea) {
+  min-height: 0;
+  height: auto;
+  margin: 0;
+  box-shadow: none;
+  font: inherit;
+  font-size: 12px;
+}
+.document-template-visual .gjs-editor-cont :is(select, input:not([type="checkbox"], [type="radio"]), textarea) {
+  border-radius: 2px;
+  padding: 3px 5px;
+  background: transparent;
+  color: inherit;
+}
+.document-template-visual .gjs-editor-cont button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.document-template-visual .gjs-editor-cont .gjs-pn-btn {
+  width: 30px;
+  height: 30px;
+}
+.document-template-visual .gjs-editor-cont .gjs-field,
+.document-template-visual .gjs-editor-cont .gjs-clm-tag {
+  border-radius: 2px;
+}
+.document-template-visual__hint {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--admin-line);
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+
+/* Code editor (CodeMirror) with IDE-style colors. */
+.document-template-code {
+  overflow: hidden;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+}
+.document-template-code .cm-editor {
+  border-radius: 12px;
+}
+/* The page editor's device picker is not used for fixed A4 pages. */
+.document-template-visual .gjs-pn-devices-c,
+.document-template-visual .gjs-pn-panel.gjs-pn-devices-c {
+  display: none !important;
+}
+
+/* Production table as a spreadsheet, matching the quotation items: thin grey grid, grey row headers,
+   borderless cells and a green frame on the active cell. */
+.admin-shell .transaction-flow-page .grid-sheet-scroll {
+  --sheet-grid: #d4d4d4;
+  --sheet-head: #f3f3f3;
+  --sheet-head-ink: #444444;
+  --sheet-active: #217346;
+  overflow-x: auto;
+  border: 1px solid var(--sheet-grid);
+  border-radius: 3px;
+  background: #ffffff;
+}
+.admin-shell[data-theme="dark"] .transaction-flow-page .grid-sheet-scroll {
+  --sheet-grid: color-mix(in srgb, var(--admin-ink, #e8edf3) 22%, transparent);
+  --sheet-head: color-mix(in srgb, var(--admin-ink, #e8edf3) 9%, var(--admin-surface, #1b2330));
+  --sheet-head-ink: color-mix(in srgb, var(--admin-ink, #e8edf3) 80%, transparent);
+  --sheet-active: #3fb27f;
+  background: var(--admin-surface, #1b2330);
+}
+.admin-shell .transaction-flow-page .grid-sheet {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell .transaction-flow-page .grid-sheet :is(th, td) {
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--sheet-grid);
+  text-align: left;
+  vertical-align: middle;
+}
+.admin-shell .transaction-flow-page .grid-sheet thead th {
+  background: var(--sheet-head);
+  color: var(--sheet-head-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Row number: the grey row header. */
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__no {
+  width: 30px;
+  padding: 0;
+  background: var(--sheet-head);
+  color: var(--sheet-head-ink);
+  font-size: 12px;
+  text-align: center;
+}
+.admin-shell .transaction-flow-page .grid-sheet tbody tr:hover td:not(.grid-sheet__no) {
+  background: color-mix(in srgb, var(--sheet-active) 5%, transparent);
+}
+.admin-shell .transaction-flow-page .grid-sheet tbody tr[data-done="true"] td:not(.grid-sheet__no) {
+  background: color-mix(in srgb, var(--sheet-active) 9%, transparent);
+}
+/* Cells that hold an input: the input fills the cell with no border of its own. */
+.admin-shell .transaction-flow-page .grid-sheet td:has(input:not([type="hidden"])) {
+  padding: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet input:not([type="hidden"]) {
+  width: 100%;
+  min-width: 90px;
+  height: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  font-size: 13px;
+}
+.admin-shell .transaction-flow-page .grid-sheet input[name="quantity"] {
+  text-align: right;
+}
+.admin-shell .transaction-flow-page .grid-sheet input:not([type="hidden"]):focus {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--sheet-active);
+  outline-offset: -2px;
+  background: transparent;
+}
+.admin-shell .transaction-flow-page .grid-sheet ::placeholder {
+  color: color-mix(in srgb, var(--admin-ink, #18212d) 40%, transparent);
+}
+/* Done toggle: a flat cell with a check or a cross. */
+.admin-shell .transaction-flow-page .grid-sheet td:has(.grid-sheet__toggle) {
+  padding: 0;
+  text-align: center;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__toggle {
+  width: 100%;
+  min-width: 56px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--admin-ink, #18212d) 45%, transparent);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__toggle:hover {
+  background: color-mix(in srgb, var(--sheet-active) 12%, transparent);
+  color: var(--sheet-active);
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__toggle[data-done="true"] {
+  background: transparent;
+  color: var(--sheet-active);
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__toggle:focus-visible {
+  outline: 2px solid var(--sheet-active);
+  outline-offset: -2px;
+}
+/* Row actions: plain text buttons that sit inside the cell. */
+.admin-shell .transaction-flow-page .grid-sheet td:has(.grid-sheet__action) {
+  display: table-cell;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.admin-shell .transaction-flow-page .grid-sheet td:has(.grid-sheet__action) > * {
+  display: inline-block;
+  vertical-align: middle;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sheet-active);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__action::-webkit-details-marker {
+  display: none;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__action:hover {
+  background: color-mix(in srgb, var(--sheet-active) 12%, transparent);
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__action--danger {
+  color: #b42318;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__action--danger:hover {
+  background: rgba(220, 38, 38, 0.12);
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__delete[open] summary {
+  margin-bottom: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__delete[open] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.admin-shell .transaction-flow-page .grid-sheet .grid-sheet__confirm {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 3px;
+  background: #b42318;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Read-only quotation items use the same grid; numbers sit on the right like in the editor. */
+.admin-shell .transaction-flow-page .grid-sheet :is(th, td).grid-sheet__num {
+  text-align: right;
+}
+.admin-shell .transaction-flow-page .grid-sheet td:not(.grid-sheet__no) {
+  padding-block: 6px;
+}
+.admin-shell .transaction-flow-page .transaction-flow-card > .grid-sheet-scroll {
+  margin-top: 15px;
+}
+
+/* Invoices and payments as spreadsheet rows. */
+.admin-shell .transaction-flow-page .grid-sheet-scroll {
+  margin-top: 12px;
+}
+.admin-shell .transaction-flow-page .grid-sheet tr[data-cancelled] td:not(.grid-sheet__no) {
+  color: var(--admin-muted);
+}
+.admin-shell .transaction-flow-page .grid-sheet [data-voided] {
+  text-decoration: line-through;
+}
+.admin-shell .transaction-flow-page .grid-sheet td {
+  padding-block: 5px;
+}
+.admin-shell .transaction-flow-page .grid-sheet__flag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #b54708 14%, transparent);
+  color: #b54708;
+  font-size: 12px;
+  font-weight: 600;
+}
+.admin-shell[data-theme="dark"] .transaction-flow-page .grid-sheet__flag {
+  color: #fdb022;
+}
+/* The PDF cell: the document list collapses to one compact line per version. */
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__mark,
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__info > strong,
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__info > small {
+  display: none;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__version {
+  min-width: 22px;
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__feedback {
+  flex-basis: 100%;
+  margin: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-icon-button {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  border-radius: 8px;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-email-local-note {
+  display: none;
+}
+/* Cancel buttons in a row, and their confirmation dialog. */
+.admin-shell .transaction-flow-page .cancel-reason__trigger {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #b42318;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-shell[data-theme="dark"] .transaction-flow-page .cancel-reason__trigger {
+  color: #f87171;
+}
+.admin-shell .transaction-flow-page .cancel-reason__trigger:hover {
+  background: rgba(220, 38, 38, 0.12);
+}
+.admin-shell .transaction-flow-page .cancel-reason__trigger[data-blocked] {
+  color: var(--admin-muted);
+  text-decoration: underline dotted;
+}
+.cancel-dialog {
+  position: fixed;
+  z-index: 131;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  gap: 14px;
+  width: min(480px, calc(100vw - 32px));
+  padding: 22px 24px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--admin-line);
+  border-left: 4px solid #b42318;
+  border-radius: 14px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  box-shadow: 0 30px 80px -30px rgba(15, 9, 22, 0.6);
+}
+.cancel-dialog__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.cancel-dialog__text {
+  margin: 0;
+  color: var(--admin-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.cancel-dialog__form {
+  display: grid;
+  gap: 14px;
+}
+.cancel-dialog__form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cancel-dialog__form input:not([type="hidden"]) {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+.cancel-dialog__form input:not([type="hidden"]):focus {
+  outline: 2px solid color-mix(in srgb, #b42318 60%, transparent);
+  outline-offset: 1px;
+}
+.cancel-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cancel-dialog__confirm,
+.cancel-dialog__dismiss {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cancel-dialog__confirm {
+  border: 0;
+  background: #b42318;
+  color: #fff;
+}
+.cancel-dialog__confirm:hover:not(:disabled) {
+  background: #912018;
+}
+.cancel-dialog__dismiss {
+  border: 1px solid var(--admin-line);
+  background: transparent;
+  color: var(--admin-ink);
+}
+
+/* Narrow cards: invoices and payments use few columns and put the details under the main value. */
+.admin-shell .transaction-flow-page .grid-sheet.grid-sheet--compact {
+  min-width: 0;
+  table-layout: auto;
+}
+.admin-shell .transaction-flow-page .grid-sheet--compact td {
+  vertical-align: middle;
+}
+.admin-shell .transaction-flow-page .grid-sheet__title {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.admin-shell .transaction-flow-page .grid-sheet__sub {
+  display: block;
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.admin-shell .transaction-flow-page .grid-sheet--compact .grid-sheet__num {
+  white-space: nowrap;
+}
+.admin-shell .transaction-flow-page .grid-sheet td.grid-sheet__docs {
+  min-width: 168px;
+}
+.admin-shell .transaction-flow-page .grid-sheet .transaction-flow-documents__actions {
+  flex-wrap: nowrap;
+}
+.cancel-dialog__error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.1);
+  color: #b42318;
+  font-size: 13px;
+}
+
+/* Delivery order form: calm sections, a two-column field grid, a segmented address choice and the shared
+   spreadsheet grid for the items. */
+.admin-shell .transaction-flow-page .shipment-form {
+  gap: 22px;
+  max-width: none;
+}
+.admin-shell .transaction-flow-page .shipment-form__section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.admin-shell .transaction-flow-page .shipment-form__section + .shipment-form__section {
+  padding-top: 20px;
+  border-top: 1px solid var(--admin-line);
+}
+.admin-shell .transaction-flow-page .shipment-form__heading {
+  margin: 0 0 2px;
+  padding: 0;
+  color: var(--admin-ink);
+  font: 700 14px/1.3 var(--admin-font-display, inherit);
+}
+.admin-shell .transaction-flow-page .shipment-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+.admin-shell .transaction-flow-page .shipment-form__wide {
+  grid-column: 1 / -1;
+}
+.admin-shell .transaction-flow-page .shipment-form__grid label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.admin-shell .transaction-flow-page .shipment-form__grid :is(input, select, textarea) {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+.admin-shell .transaction-flow-page .shipment-form__grid textarea {
+  padding-block: 10px;
+}
+.admin-shell .transaction-flow-page .shipment-form__grid :is(input, select, textarea):focus {
+  outline: 2px solid color-mix(in srgb, var(--admin-blue) 45%, transparent);
+  outline-offset: 1px;
+}
+.admin-shell .transaction-flow-page .shipment-form small {
+  color: var(--admin-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.admin-shell .transaction-flow-page .shipment-form .transaction-inline-error {
+  color: #b42318;
+}
+.admin-shell .transaction-flow-page .shipment-form__optional {
+  color: var(--admin-muted);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+}
+.admin-shell .transaction-flow-page .shipment-form__choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.admin-shell .transaction-flow-page .shipment-form__choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  background: var(--admin-surface);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-shell .transaction-flow-page .shipment-form__choice input {
+  flex: none;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--admin-blue);
+}
+.admin-shell .transaction-flow-page .shipment-form__choice:has(input:checked) {
+  border-color: var(--admin-blue);
+  background: var(--admin-soft-blue);
+  color: var(--admin-blue);
+}
+.admin-shell .transaction-flow-page .shipment-form__choice[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.admin-shell .transaction-flow-page .shipment-form__quoted {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--admin-surface-soft, var(--admin-soft-blue));
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+/* Items grid. */
+.admin-shell .transaction-flow-page .grid-sheet.grid-sheet--shipment {
+  min-width: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment input:not([type="hidden"]) {
+  min-width: 0;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment thead th:nth-child(4),
+.admin-shell .transaction-flow-page .grid-sheet--shipment td.shipment-form__qty {
+  text-align: right;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment td {
+  vertical-align: middle;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment tbody td:nth-child(2) {
+  min-width: 84px;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment td.shipment-form__qty {
+  min-width: 72px;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment td.shipment-form__qty input {
+  text-align: right;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment td.shipment-form__qty input:disabled {
+  color: var(--admin-muted);
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment td.shipment-form__qty small {
+  display: block;
+  padding: 0 8px 4px;
+  font-size: 11px;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment thead th.shipment-form__colhead {
+  padding: 0;
+}
+.admin-shell .transaction-flow-page .shipment-form__colname {
+  display: flex;
+  align-items: center;
+}
+.admin-shell .transaction-flow-page .grid-sheet--shipment .shipment-form__colname input {
+  min-width: 92px;
+  padding-right: 2px;
+  font-weight: 600;
+}
+.admin-shell .transaction-flow-page .shipment-form__colname button {
+  flex: none;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin-right: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sheet-head-ink);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.admin-shell .transaction-flow-page .shipment-form__colname button:hover {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b42318;
+}
+.admin-shell .transaction-flow-page .shipment-form__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.admin-shell .transaction-flow-page .shipment-form__tools button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--admin-blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-shell .transaction-flow-page .shipment-form__tools button:hover:not(:disabled) {
+  border-color: var(--admin-blue);
+  background: var(--admin-soft-blue);
+}
+.admin-shell .transaction-flow-page .shipment-form__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding-top: 18px;
+  border-top: 1px solid var(--admin-line);
+}
+.admin-shell .transaction-flow-page .shipment-form__footer button[type="submit"] {
+  min-width: 220px;
+  min-height: 44px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--admin-blue);
+  color: var(--admin-surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .admin-shell .transaction-flow-page .shipment-form__grid,
+  .admin-shell .transaction-flow-page .shipment-form__choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-shell .transaction-flow-page .shipment-form__footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .admin-shell .transaction-flow-page .shipment-form__footer button[type="submit"] {
+    width: 100%;
+  }
+  .admin-shell .transaction-flow-page .shipment-form__grid :is(input, select, textarea) {
+    font-size: 16px;
   }
 }

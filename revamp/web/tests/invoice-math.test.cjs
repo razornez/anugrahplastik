@@ -20,7 +20,7 @@ function load(relativePath) {
   return loaded.exports;
 }
 
-const { calculateDpInvoice, calculateDeliveryInvoice, formatInvoiceNumber } = load(
+const { calculateDpInvoice, calculateDeliveryInvoice, calculateSettlementInvoice, formatInvoiceNumber } = load(
   "../src/features/operations/invoice-math.ts",
 );
 const lines = [
@@ -44,28 +44,28 @@ test("nomor invoice memakai counter dan bulan Romawi", () => {
 });
 
 test("DP, dua pengiriman, dan kredit DP tidak menagih order dua kali", () => {
-  const dp = calculateDpInvoice(lines, "300000.00");
+  const dp = calculateDpInvoice(lines, { mode: "percent", value: "50" });
   const first = calculateDeliveryInvoice({
     lines,
     shipment: [{ lineId: "item-1", quantity: "40" }],
     previouslyBilled: [],
-    dpApplied: "150000",
+    dpApplied: "249750",
     priorDpApplied: "0",
-    dpIssued: "300000",
+    dpIssued: "499500",
     dpTax: dp.tax,
     dpDpp: dp.dpp,
-    verifiedPayments: "300000",
+    verifiedPayments: "499500",
   });
   const second = calculateDeliveryInvoice({
     lines,
     shipment: [{ lineId: "item-1", quantity: "60" }],
     previouslyBilled: [{ lineId: "item-1", quantity: "40" }],
-    dpApplied: "150000",
-    priorDpApplied: "150000",
-    dpIssued: "300000",
+    dpApplied: "249750",
+    priorDpApplied: "249750",
+    dpIssued: "499500",
     dpTax: dp.tax,
     dpDpp: dp.dpp,
-    verifiedPayments: "300000",
+    verifiedPayments: "499500",
   });
   assert.equal(first.discount, "40000.00");
   assert.equal(second.discount, "60000.00");
@@ -90,7 +90,7 @@ test("DP, dua pengiriman, dan kredit DP tidak menagih order dua kali", () => {
 });
 
 test("DP tidak boleh melebihi pembayaran yang sudah diverifikasi", () => {
-  const dp = calculateDpInvoice(lines, "300000");
+  const dp = calculateDpInvoice(lines, { mode: "amount", value: "300000" });
   assert.throws(() =>
     calculateDeliveryInvoice({
       lines,
@@ -98,10 +98,83 @@ test("DP tidak boleh melebihi pembayaran yang sudah diverifikasi", () => {
       previouslyBilled: [],
       dpApplied: "150000",
       priorDpApplied: "0",
-      dpIssued: "300000",
+      dpIssued: dp.amountDue,
       dpTax: dp.tax,
       dpDpp: dp.dpp,
       verifiedPayments: "0",
     }),
+  );
+});
+
+test("DP 50% adalah persentase nilai setelah diskon; PPN dari DPP Nilai Lain ditambahkan di atasnya", () => {
+  const dp = calculateDpInvoice(lines, { mode: "percent", value: "50" });
+  // Order: 1.000.000 gross, 10% discount → 900.000; DPP Nilai Lain 11/12 → 825.000; PPN 12% → 99.000.
+  assert.equal(dp.gross, "500000.00");
+  assert.equal(dp.discount, "50000.00");
+  assert.equal(dp.goodsSubtotal, "450000.00", "Total Price After Discount");
+  assert.equal(dp.dpp, "412500.00", "DPP Nilai Lain = 11/12 × DP");
+  assert.equal(dp.tax, "49500.00", "PPN 12% × DPP Nilai Lain");
+  assert.equal(dp.amountDue, "499500.00", "Grand Total DP = DP after discount + PPN");
+  assert.equal(dp.dpPercent, "50.00");
+  const byAmount = calculateDpInvoice(lines, { mode: "amount", value: "450000" });
+  assert.equal(byAmount.amountDue, dp.amountDue, "the same DP typed in rupiah gives the same invoice");
+  assert.equal(byAmount.dpPercent, null);
+});
+
+test("DP di luar batas ditolak", () => {
+  assert.throws(() => calculateDpInvoice(lines, { mode: "percent", value: "0" }), /0%/);
+  assert.throws(() => calculateDpInvoice(lines, { mode: "percent", value: "100.01" }), /100%/);
+  assert.throws(() => calculateDpInvoice(lines, { mode: "amount", value: "900000.01" }), /melebihi/);
+  assert.equal(calculateDpInvoice(lines, { mode: "percent", value: "100" }).amountDue, "999000.00");
+});
+
+const settlementCredit = (overrides = {}) => {
+  const dp = calculateDpInvoice(lines, { mode: "percent", value: "50" });
+  return {
+    lines,
+    previouslyBilled: [],
+    priorDpApplied: "0",
+    dpIssued: dp.amountDue,
+    dpTax: dp.tax,
+    dpDpp: dp.dpp,
+    verifiedPayments: dp.amountDue,
+    ...overrides,
+  };
+};
+
+test("Pelunasan menagih sisa order dan menarik DP otomatis, sehingga total tidak dobel", () => {
+  const settlement = calculateSettlementInvoice(settlementCredit());
+  assert.equal(settlement.kind, "settlement");
+  assert.deepEqual(
+    settlement.lines.map((line) => [line.lineId, line.quantity]),
+    [["item-1", "100.000"]],
+  );
+  assert.equal(settlement.dpApplied, "499500.00", "the whole verified DP is applied");
+  assert.equal(settlement.amountDue, "499500.00");
+  assert.equal(Number(settlement.amountDue) + 499500, 999000, "DP + settlement equals the order total");
+  assert.equal(Number(settlement.tax) + 49500, 99000, "PPN is not charged twice");
+  assert.equal(settlement.dpUnapplied, "0.00");
+});
+
+test("Pelunasan setelah satu pengiriman hanya menagih sisa barang dan sisa DP", () => {
+  const settlement = calculateSettlementInvoice(
+    settlementCredit({ previouslyBilled: [{ lineId: "item-1", quantity: "40" }], priorDpApplied: "249750" }),
+  );
+  assert.deepEqual(
+    settlement.lines.map((line) => line.quantity),
+    ["60.000"],
+  );
+  assert.equal(settlement.dpApplied, "249750.00");
+  assert.equal(settlement.amountDue, "349650.00");
+});
+
+test("DP yang belum diverifikasi tidak dipotong pada pelunasan, dan dilaporkan", () => {
+  const settlement = calculateSettlementInvoice(settlementCredit({ verifiedPayments: "0" }));
+  assert.equal(settlement.dpApplied, "0.00");
+  assert.equal(settlement.amountDue, "999000.00");
+  assert.equal(settlement.dpUnapplied, "499500.00");
+  assert.throws(
+    () => calculateSettlementInvoice(settlementCredit({ previouslyBilled: [{ lineId: "item-1", quantity: "100" }] })),
+    /sudah ditagih/,
   );
 });

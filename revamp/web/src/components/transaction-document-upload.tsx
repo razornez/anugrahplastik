@@ -1,5 +1,6 @@
 "use client";
 
+import { SubmitButton } from "@/components/submit-button";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
@@ -77,9 +78,7 @@ export function TransactionDocumentUpload({
         Pilih berkas PDF atau foto
         <input accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" name="file" required type="file" />
       </label>
-      <button disabled={pending} type="submit">
-        {pending ? "Mengunggah…" : "Simpan dokumen"}
-      </button>
+      <SubmitButton pending={pending}>{pending ? "Mengunggah…" : "Simpan dokumen"}</SubmitButton>
       {message ? (
         <p aria-live="polite" role="status">
           {message}

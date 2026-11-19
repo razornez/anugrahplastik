@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { localQaRendererEnabled } from "./docgen-policy";
-import { compileDocumentTemplate, getActiveDocumentTemplate, type DocumentTemplateKind } from "./document-templates";
+import {
+  compileDocumentTemplate,
+  customHtmlOf,
+  getActiveDocumentTemplate,
+  type DocumentTemplateKind,
+} from "./document-templates";
 
 export async function renderLocalQaPdf(templateId: string, data: Record<string, string | boolean>) {
   if (!localQaRendererEnabled()) throw new Error("Renderer QA tidak aktif.");
@@ -13,7 +18,8 @@ export async function renderLocalQaPdf(templateId: string, data: Record<string, 
   };
   const kind = kinds[templateId];
   const active = kind ? await getActiveDocumentTemplate(kind) : null;
-  const templateHtml = kind && active ? (await compileDocumentTemplate(kind, active.config)).html : undefined;
+  const templateHtml =
+    kind && active ? (await compileDocumentTemplate(kind, active.config, customHtmlOf(active))).html : undefined;
   return new Promise<Buffer>((resolveResult, reject) => {
     // Do not pass DocGen/SMTP credentials to the isolated PDF worker.
     const child = spawn(process.execPath, [resolve("scripts/render-qa-pdf.mjs")], {

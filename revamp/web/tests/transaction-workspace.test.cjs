@@ -24,9 +24,15 @@ function load(filename, stubs = {}) {
   );
   return loaded.exports;
 }
-const { transactionWorkspace, transactionStepStates, productionBatchProgress, workspaceMoney } = load(
-  resolve(__dirname, "../src/features/operations/transaction-workspace.ts"),
-);
+const {
+  transactionWorkspace,
+  transactionStepStates,
+  productionBatchProgress,
+  workspaceMoney,
+  suggestedPayment,
+  outstandingPayment,
+  paymentExcesses,
+} = load(resolve(__dirname, "../src/features/operations/transaction-workspace.ts"));
 const line = {
   description: "[UJI] Spacer",
   quantity: "100",
@@ -138,7 +144,7 @@ test("Production checklist follows completed regular batches, not transaction cl
   assert.equal(transactionWorkspace(complete).step, "delivery");
   assert.equal(
     transactionStepStates(input({ header: released, batches: [] })).production.label,
-    "Belum ada batch produksi",
+    "Tabel produksi belum diisi",
   );
   assert.equal(
     transactionStepStates(input({ header: released, batches: [{ ...batch, kind: "sample" }] })).production.kind,
@@ -152,14 +158,24 @@ test("Production checklist follows completed regular batches, not transaction cl
   assert.equal(
     transactionStepStates(input({ header: released, batches: [batch, { ...batch, status: "planned" }] })).production
       .label,
-    "1 batch/sampel belum selesai",
+    "1 baris produksi belum selesai",
   );
   assert.equal(productionBatchProgress([batch, { ...batch, status: "cancelled" }]).complete, true);
+});
+test("Production rows move the job to production without a release step", () => {
+  const unreleased = { ...input().header, fulfilmentStatus: "not_released" };
+  const row = { kind: "production", status: "planned", plannedQuantity: "100", completedQuantity: null };
+  assert.equal(transactionWorkspace(input({ header: unreleased, batches: [row] })).step, "production");
+  assert.equal(
+    transactionWorkspace(input({ header: unreleased, batches: [{ ...row, status: "cancelled" }] })).step,
+    transactionWorkspace(input({ header: unreleased })).step,
+    "a deleted (cancelled) row does not count as production",
+  );
 });
 test("Empty, unknown financial data, signed receipt and closed/cancelled labels remain honest", () => {
   const empty = transactionStepStates(input());
   assert.equal(empty.payment.label, "Belum ada invoice");
-  assert.equal(empty.production.label, "Belum dilepas");
+  assert.equal(empty.production.label, "Tabel produksi belum diisi");
   assert.equal(empty.delivery.label, "Belum ada pengiriman");
   assert.equal(empty.handover.label, "Menunggu bukti terima");
   assert.equal(
@@ -273,4 +289,145 @@ test("Operations access accepts admin/sales and rejects content editors on the s
   await assert.rejects(access.requireOperationsAccess(), /DENIED/);
   user = null;
   await assert.rejects(access.requireOperationsAccess(), /DENIED/);
+});
+
+test("The payment form is prefilled from the newest invoice, capped by what is still unpaid", () => {
+  const invoice = (invoiceNo, amount, status = "sent") => ({ invoiceNo, amount, status });
+  assert.equal(suggestedPayment([], []), null, "no invoice, nothing to suggest");
+  assert.deepEqual(suggestedPayment([invoice("INV-1", "400000.00")], []), { amount: "400000", invoiceNo: "INV-1" });
+  assert.deepEqual(
+    suggestedPayment([invoice("INV-2", "599000.00"), invoice("INV-1", "400000.00")], [paid("400000.00")]),
+    { amount: "599000", invoiceNo: "INV-2" },
+    "DP paid, final invoice issued: suggest the final invoice",
+  );
+  assert.equal(
+    suggestedPayment([invoice("INV-1", "400000.00")], [paid("400000.00", "unverified")]),
+    null,
+    "a payment waiting for a check already counts, so it is not suggested again",
+  );
+  assert.deepEqual(suggestedPayment([invoice("INV-1", "400000.50")], [paid("100000.00")]), {
+    amount: "300000.50",
+    invoiceNo: "INV-1",
+  });
+  assert.equal(
+    suggestedPayment([invoice("INV-1", "400000.00", "cancelled")], []),
+    null,
+    "cancelled invoices are skipped",
+  );
+});
+
+test("Payments that go past the total invoiced are flagged, and the form knows what is still unpaid", () => {
+  const invoices = [{ invoiceNo: "INV-1", amount: "1000000.00", status: "sent" }];
+  const at = (day) => new Date(`2026-11-${String(day).padStart(2, "0")}T08:00:00Z`);
+  const pay = (id, amount, day) => ({ id, ...paid(amount), occurredAt: at(day) });
+  assert.equal(outstandingPayment([], []), null, "nothing invoiced");
+  assert.equal(outstandingPayment(invoices, [pay("a", "400000.00", 1)]), "600000.00");
+  assert.equal(outstandingPayment(invoices, [pay("a", "1200000.00", 1)]), "0.00", "never negative");
+  assert.deepEqual(paymentExcesses(invoices, [pay("a", "1000000.00", 1)]), {}, "exact payment is fine");
+  assert.deepEqual(paymentExcesses(invoices, [pay("a", "1200000.00", 1)]), { a: "200000" });
+  assert.deepEqual(
+    paymentExcesses(invoices, [pay("b", "300000.00", 3), pay("a", "800000.00", 2)]),
+    { b: "100000" },
+    "oldest first: only the payment that crosses the total carries the excess",
+  );
+  assert.deepEqual(
+    paymentExcesses(invoices, [pay("a", "1000000.00", 1), pay("b", "50000.00", 2)]),
+    { b: "50000" },
+    "a payment after the total is already met is all excess",
+  );
+});
+
+test("An invoice can be cancelled only when it is safe: newest first and no payment left uncovered", () => {
+  const { invoiceCancelBlocker } = load(resolve(__dirname, "../src/features/operations/transaction-workspace.ts"));
+  const inv = (id, amount, status, hour) => ({
+    id,
+    invoiceNo: `INV-${id}`,
+    status,
+    amount,
+    createdAt: new Date(`2026-11-12T0${hour}:00:00Z`),
+  });
+  const dp = inv("dp", "400000.00", "paid", 1);
+  const final = inv("final", "600000.00", "sent", 2);
+  const money = (amount) => ({ direction: "in", kind: "customer_payment", amount });
+  assert.equal(invoiceCancelBlocker([dp, final], [], "final"), null, "the newest invoice with no payment");
+  assert.match(invoiceCancelBlocker([dp, final], [], "dp"), /yang lebih baru lebih dulu \(INV-final\)/);
+  assert.equal(
+    invoiceCancelBlocker([dp, final], [money("400000.00")], "final"),
+    null,
+    "the DP payment is still covered by the DP invoice",
+  );
+  assert.match(
+    invoiceCancelBlocker([dp, final], [money("500000.00")], "final"),
+    /Sudah ada pembayaran Rp\s500\.000.*tersisa hanya Rp\s400\.000/,
+  );
+  assert.match(
+    invoiceCancelBlocker([dp], [money("400000.00")], "dp"),
+    /Sudah ada pembayaran Rp\s400\.000.*hanya Rp\s0/,
+  );
+  assert.equal(
+    invoiceCancelBlocker([inv("d", "1000.00", "draft", 3)], [], "d"),
+    null,
+    "a stuck draft can be cancelled",
+  );
+  assert.match(invoiceCancelBlocker([inv("c", "1000.00", "cancelled", 3)], [], "c"), /sudah dibatalkan/);
+  assert.match(invoiceCancelBlocker([dp], [], "missing"), /tidak ditemukan/);
+});
+
+test("Cancelling an invoice is an admin-only, locked, audited action that unlocks the quotation", () => {
+  const read = (file) => readFileSync(resolve(__dirname, "..", file), "utf8");
+  const workflow = read("src/features/operations/workflow-actions.ts");
+  const start = workflow.indexOf("export async function cancelInvoice");
+  const action = workflow.slice(start, workflow.indexOf("export async function linkTransactionEmail"));
+  assert.match(action, /await administrator\(\)/);
+  assert.match(action, /for update/, "locks the transaction row");
+  assert.match(action, /invoiceCancelBlocker\(invoices, entries, invoiceId\)/);
+  assert.match(action, /transaction\.invoice_cancelled/);
+  assert.doesNotMatch(action, /\.delete\(transactionInvoices\)/, "the invoice is kept as an archive");
+  assert.match(
+    workflow,
+    /ne\(transactionInvoices\.status, "cancelled"\)\)\)\s*\.limit\(1\)/,
+    "cancelled invoices no longer lock the quotation",
+  );
+  const page = read("src/app/admin/transactions/[id]/page.tsx");
+  assert.match(page, /Penawaran terkunci karena sudah ada invoice/);
+  assert.match(page, /batalkan dulu invoice yang ada/);
+  assert.match(page, /title=\{`Batalkan invoice \$\{invoice\.invoiceNo\}\?`\}/);
+  assert.match(page, /blocker={cancelBlocker}/);
+  assert.match(page, /action=\{cancelInvoice\}/);
+  assert.match(page, /invoice\.status !== "cancelled"/);
+});
+
+test("A voided payment no longer counts as money received or as a reason to refuse cancelling an invoice", () => {
+  const { invoiceCancelBlocker } = load(resolve(__dirname, "../src/features/operations/transaction-workspace.ts"));
+  const invoices = [{ id: "a", invoiceNo: "INV-a", status: "sent", amount: "400000.00", createdAt: new Date() }];
+  const voided = { id: "p", status: "voided", direction: "in", kind: "customer_payment", amount: "400000.00" };
+  assert.match(
+    invoiceCancelBlocker(invoices, [{ ...voided, status: "verified" }], "a"),
+    /Sudah ada pembayaran/,
+    "a live payment blocks it",
+  );
+  assert.equal(invoiceCancelBlocker(invoices, [voided], "a"), null, "a voided payment does not");
+  const billed = [{ invoiceNo: "INV-a", status: "sent", amount: "400000.00" }];
+  assert.equal(outstandingPayment(billed, [{ ...voided, occurredAt: new Date() }]), "400000.00");
+  assert.deepEqual(paymentExcesses(billed, [{ ...voided, amount: "900000.00", occurredAt: new Date() }]), {});
+  assert.deepEqual(suggestedPayment(billed, [voided]), { amount: "400000", invoiceNo: "INV-a" });
+});
+
+test("Voiding a payment is admin-only, locked, audited, keeps the entry, and has a visible control", () => {
+  const read = (file) => readFileSync(resolve(__dirname, "..", file), "utf8");
+  const actions = read("src/features/operations/actions.ts");
+  const start = actions.indexOf("export async function voidTransactionPayment");
+  const action = actions.slice(start, actions.indexOf("export async function verifyTransactionPayment"));
+  assert.match(action, /actor\("owner"\)/);
+  assert.match(action, /for update/);
+  assert.match(action, /status: "voided", notes: reason/);
+  assert.doesNotMatch(action, /\.delete\(transactionFinancialEntries\)/, "the entry is kept");
+  assert.match(action, /transaction\.payment_voided/);
+  assert.match(action, /refreshPaymentStatus/);
+  const page = read("src/app/admin/transactions/[id]/page.tsx");
+  assert.match(page, /title=\{`Batalkan pembayaran \$\{money\(entry\.amount\)\}\?`\}/);
+  const card = readFileSync(resolve(__dirname, "../src/components/cancel-with-reason.tsx"), "utf8");
+  assert.match(card, /name="reason"/, "a reason is required");
+  assert.match(card, /Tidak jadi/, "the card can be dismissed without cancelling");
+  assert.match(page, /action=\{voidTransactionPayment\}/);
 });

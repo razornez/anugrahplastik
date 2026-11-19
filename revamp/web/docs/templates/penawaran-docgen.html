@@ -2,11 +2,11 @@
 <html lang="id">
   <head>
     <meta charset="utf-8" />
-    <title>Surat penawaran {{nomor_penawaran}}</title>
+    <title>Quotation {{nomor_penawaran}}</title>
     <style>
       @page {
         size: A4;
-        margin: 17mm 5mm 19mm;
+        margin: 24mm;
         @top-center {
           content: "CV. ANUGRAHPLASTIK MANDIRI BANDUNG  |  {{nomor_penawaran}}";
           color: #52647a;
@@ -335,20 +335,75 @@
         color: #8b340b;
         background: #fff7ed;
       }
+      /* Revision November 2026: A4 margins 2.4 cm, English headings, larger footer, clearer tables. */
+      @page {
+        size: A4;
+        margin: 24mm;
+        @bottom-right {
+          content: "Page " counter(page);
+          color: #3b4c61;
+          font:
+            9px Arial,
+            Helvetica,
+            sans-serif;
+        }
+      }
+      body {
+        font-size: 10.5px;
+      }
+      .recipient span {
+        white-space: normal;
+      }
+      thead th {
+        border-color: #0d3f73;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 8.5px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      tbody tr:nth-child(even) td {
+        background: #f3f7fb;
+      }
+      .totals tr.grand td {
+        border-color: #0d3f73;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 800;
+        padding-top: 9px;
+        padding-bottom: 9px;
+      }
+      .terms {
+        grid-template-columns: 110px 1fr;
+        align-items: baseline;
+      }
+      /* The DP / payment term arrives as one sentence; it wraps but is never cut off. */
+      .terms .single-line {
+        white-space: normal;
+      }
+      footer {
+        margin-top: 28px;
+        border-top: 3px solid #0d66b8;
+        padding-top: 10px;
+        color: #253547;
+        font-size: 10px;
+        line-height: 1.55;
+      }
     </style>
   </head>
   <body>
     {{#if isDummy}}
-    <div class="draft">DRAF CONTOH - BUKAN DOKUMEN RESMI</div>
+    <div class="draft">SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT</div>
     {{/if}} {{#if isPreview}}
-    <div class="draft">PRATINJAU DESAIN - BUKAN DOKUMEN UNTUK PELANGGAN</div>
+    <div class="draft">DESIGN PREVIEW - NOT A CUSTOMER DOCUMENT</div>
     {{/if}}
     <header>
       <div class="brand">
         <img src="{{logo}}" alt="Logo Anugrah Plastik" />
         <div>
           <strong>{{penerbit}}</strong>
-          <small>Spesialis injeksi plastik, spare part, rubber, logam, dan lain-lain</small>
+          <small>Specialist in plastic injection, spare parts, rubber, metal, and more</small>
         </div>
       </div>
     </header>
@@ -356,30 +411,35 @@
       <span>{{{alamat_penerbit}}}</span><span>{{telepon_penerbit}}</span><span>{{email_penerbit}}</span
       ><span>{{situs_penerbit}}</span>
     </div>
-    <div class="letter-title">SURAT PENAWARAN</div>
+    <div class="letter-title">QUOTATION</div>
     <div class="meta">
-      <span>Tanggal</span><strong>{{tanggal}}</strong><span>Nomor</span><strong>{{nomor_penawaran}}</strong
-      ><span>Perihal</span><strong>{{perihal}}</strong><span>Lampiran</span><strong>{{{lampiran}}}</strong>
+      <span><!--L:label_date-->Date<!--/L--></span><strong>{{tanggal}}</strong
+      ><span><!--L:label_number-->Number<!--/L--></span><strong>{{nomor_penawaran}}</strong
+      ><span><!--L:label_subject-->Subject<!--/L--></span><strong>{{perihal}}</strong
+      ><span><!--L:label_attachments-->Attachments<!--/L--></span><strong>{{{lampiran}}}</strong>
     </div>
     <div class="recipient">
-      <span>Kepada Yth.</span><strong>{{penerima}}</strong><span>{{{alamat_penerima}}}</span
-      ><span>Untuk perhatian: {{pic_penerima}}</span>
+      <span><!--L:label_to-->To<!--/L--></span><strong>{{penerima}}</strong><span>{{{alamat_penerima}}}</span
+      ><span
+        ><!--L:label_attn-->Attn:<!--/L-->
+        {{pic_penerima}}</span
+      >
     </div>
     <p class="intro">
-      Dengan hormat, bersama surat ini kami sampaikan penawaran harga untuk <strong>{{perihal}}</strong>. Rincian barang
-      dan harga tercantum di bawah ini.
+      <!--L:label_intro-->Dear Sir/Madam, we are pleased to submit our price quotation. The items and prices are listed
+      below.<!--/L-->
     </p>
     <table>
       <thead>
         <tr>
-          <th>No</th>
-          <th>Nama produk / pekerjaan</th>
-          <th>Moulding</th>
-          <th>Material</th>
-          <th>Jumlah</th>
-          <th>Harga satuan</th>
-          <th>Total price</th>
-          <th>Diskon</th>
+          <th><!--L:label_col_no-->No<!--/L--></th>
+          <th><!--L:label_col_product-->Product / Work<!--/L--></th>
+          <th><!--L:label_col_moulding-->Moulding<!--/L--></th>
+          <th><!--L:label_col_material-->Material<!--/L--></th>
+          <th><!--L:label_col_quantity-->Quantity<!--/L--></th>
+          <th><!--L:label_col_unit_price-->Unit Price<!--/L--></th>
+          <th><!--L:label_col_total_price-->Total Price<!--/L--></th>
+          {{{kepala_diskon}}}
         </tr>
       </thead>
       <tbody>
@@ -388,45 +448,43 @@
     </table>
     <table class="totals">
       <tr>
-        <td>Total harga</td>
+        <td><!--L:label_total_price-->Total Price<!--/L--></td>
         <td>{{total_harga}}</td>
       </tr>
+      {{{baris_diskon}}}
       <tr>
-        <td>Diskon</td>
-        <td>-{{diskon}}</td>
-      </tr>
-      <tr>
-        <td>Nilai setelah diskon</td>
-        <td>{{nilai_setelah_diskon}}</td>
-      </tr>
-      <tr>
-        <td>DPP</td>
+        <td><!--L:label_dpp-->DPP Nilai Lain<!--/L--></td>
         <td>{{dpp}}</td>
       </tr>
       <tr>
         <td>{{label_pajak}}</td>
         <td>{{pajak}}</td>
       </tr>
-      <tr>
-        <td>Grand total</td>
+      <tr class="grand">
+        <td><!--L:label_grand_total-->Grand Total<!--/L--></td>
         <td>{{grand_total}}</td>
       </tr>
     </table>
     <div class="section">
-      <h2>Syarat dan catatan</h2>
+      <h2><!--L:label_terms_title-->Terms &amp; Notes<!--/L--></h2>
       <div class="terms">
-        <span>Masa berlaku</span><strong>{{masa_berlaku}}</strong><span>Ongkos kirim</span
-        ><span>{{{syarat_ongkir}}}</span><span>Pembayaran</span><span>{{{syarat_bayar}}}</span><span>Pengerjaan</span
-        ><span>{{{waktu_pengerjaan}}}</span><span>Catatan</span><span>{{{catatan}}}</span>
+        <span><!--L:label_validity-->Validity<!--/L--></span><strong>{{masa_berlaku}}</strong
+        ><span><!--L:label_freight-->Freight<!--/L--></span><span>{{{syarat_ongkir}}}</span
+        ><span><!--L:label_payment_dp-->Payment (DP)<!--/L--></span><span class="single-line">{{{syarat_bayar}}}</span
+        ><span><!--L:label_lead_time-->Lead Time<!--/L--></span><span>{{{waktu_pengerjaan}}}</span
+        ><span><!--L:label_notes-->Notes<!--/L--></span><span>{{{catatan}}}</span>
       </div>
     </div>
     <p class="closing">
-      Demikian penawaran ini kami sampaikan. Kami berharap dapat bekerja sama dengan Bapak/Ibu. Terima kasih atas
-      perhatian dan kesempatan yang diberikan.
+      <!--L:closing-->We hope to work with you. Thank you for your attention and the opportunity.<!--/L-->
     </p>
-    <div class="signature">Hormat kami,<strong>{{penanda_tangan}}</strong><span>{{jabatan}}</span></div>
+    <div class="signature">
+      <!--L:signatureLabel-->Yours sincerely,<!--/L--><strong>{{penanda_tangan}}</strong><span>{{jabatan}}</span>
+    </div>
     <footer>
-      Nomor transaksi internal: {{nomor_transaksi}} · Lampiran yang disebutkan di atas merupakan bagian dari PDF ini.
+      <!--L:label_internal_no-->Internal transaction number:<!--/L-->
+      {{nomor_transaksi}}
+      <!--L:label_attachments_note-->· The attachments listed above form part of this PDF.<!--/L-->
     </footer>
   </body>
 </html>

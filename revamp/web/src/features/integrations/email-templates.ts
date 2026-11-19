@@ -77,29 +77,33 @@ function paragraph(text: string): EmailNode {
 export function defaultTemplate(key: TemplateKey): { subject: string; content: EmailNode } {
   if (key === "layout")
     return {
-      subject: "Tata letak Anugrah Plastik",
-      content: doc(paragraph("{{message}}"), paragraph("Terima kasih telah menghubungi Anugrah Plastik.")),
+      subject: "Anugrah Plastik layout",
+      content: doc(paragraph("{{message}}"), paragraph("Thank you for contacting Anugrah Plastik.")),
     };
   if (key === "new")
     return {
       subject: "",
-      content: doc(paragraph("Halo,"), paragraph("Tulis pesan di sini."), paragraph("Salam,\n{{senderName}}")),
+      content: doc(
+        paragraph("Hello,"),
+        paragraph("Write your message here."),
+        paragraph("Best regards,\n{{senderName}}"),
+      ),
     };
   if (key === "reply")
     return {
       subject: "Re: {{originalSubject}}",
       content: doc(
-        paragraph("Halo,"),
-        paragraph("Terima kasih telah menghubungi kami."),
-        paragraph("Salam,\n{{senderName}}"),
+        paragraph("Hello,"),
+        paragraph("Thank you for contacting us."),
+        paragraph("Best regards,\n{{senderName}}"),
       ),
     };
   return {
-    subject: "{{documentName}} · {{transactionNo}}",
+    subject: "Anugrah Plastik · {{documentName}} · {{transactionNo}}",
     content: doc(
-      paragraph("Yth. {{customerName}},"),
-      paragraph("Terlampir {{documentName}} untuk pekerjaan {{transactionNo}}."),
-      paragraph("Salam,\n{{senderName}}"),
+      paragraph("Dear {{customerName}},"),
+      paragraph("Please find attached the {{documentName}} for job {{transactionNo}}."),
+      paragraph("Best regards,\n{{senderName}}"),
     ),
   };
 }

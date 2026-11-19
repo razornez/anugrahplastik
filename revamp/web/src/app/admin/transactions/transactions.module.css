@@ -889,10 +889,107 @@
   align-items: center;
   min-height: 44px;
   padding-inline: 16px;
-  border: 1px solid var(--admin-border);
+  border: 1px solid var(--admin-line);
   border-radius: 9px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  font-weight: 600;
+}
+.archiveNav a:hover {
+  border-color: var(--admin-blue);
+  background: var(--admin-soft-blue);
+  color: var(--admin-blue);
 }
 .archiveNav a[aria-current="page"] {
-  background: var(--admin-primary);
+  border-color: var(--admin-blue);
+  background: var(--admin-blue);
+  color: var(--admin-surface);
+}
+
+/* Production sheet: a compact, spreadsheet-like table that scrolls sideways on phones. */
+.sheetScroll {
+  overflow-x: auto;
+  margin-top: 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+}
+.sheetTable {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sheetTable th,
+.sheetTable td {
+  border-bottom: 1px solid var(--admin-line);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: middle;
+}
+.sheetTable th + th,
+.sheetTable td + td {
+  border-left: 1px solid var(--admin-line);
+}
+.sheetTable thead th {
+  background: var(--admin-field);
+  color: var(--admin-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sheetTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+.sheetTable tbody tr[data-done="true"] td {
+  background: color-mix(in srgb, var(--admin-success, #1f8a4c) 7%, transparent);
+}
+.sheetTag {
+  display: inline-block;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--admin-field);
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.sheetInput {
+  width: 100%;
+  min-width: 90px;
+  min-height: 36px;
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  background: var(--admin-field);
+  padding: 6px 8px;
+  color: var(--admin-ink);
+  font: inherit;
+}
+.sheetToggle {
+  width: 40px;
+  min-height: 36px;
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  background: var(--admin-field);
+  color: var(--admin-ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+.sheetToggle[data-done="true"] {
+  border-color: var(--admin-success, #1f8a4c);
+  background: var(--admin-success, #1f8a4c);
   color: #fff;
+}
+.sheetActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sheetActions button,
+.sheetActions summary {
+  min-height: 36px;
+  cursor: pointer;
+}
+.sheetDelete[open] summary {
+  margin-bottom: 6px;
 }

@@ -371,12 +371,21 @@ export type CreateTransactionState = {
   transactionId?: string;
 };
 
+// A refusal the user can act on; every other failure keeps the generic message.
+class QaCustomerError extends Error {}
+
 export async function createTransaction(
   _previousState: CreateTransactionState,
   formData: FormData,
 ): Promise<CreateTransactionState> {
   const parsed = z
-    .object({ customerId: z.string().uuid(), title: z.string().min(4).max(220) })
+    .object({
+      customerId: z.string().uuid(),
+      title: z
+        .string()
+        .min(localQaRendererEnabled() ? 1 : 4)
+        .max(220),
+    })
     .safeParse({ customerId: value(formData, "customerId"), title: value(formData, "title") });
 
   if (!parsed.success) {
@@ -402,9 +411,11 @@ export async function createTransaction(
         .where(and(eq(customers.id, parsed.data.customerId), eq(customers.status, "active")));
       if (!customer) throw new Error("Customer yang dipilih tidak aktif atau tidak ditemukan.");
       if (localQaRendererEnabled()) {
-        if (!parsed.data.title.startsWith("[UJI]") || !customer.email?.endsWith("@example.invalid")) {
-          throw new Error("Proses QA hanya menerima customer fiktif example.invalid dan judul [UJI].");
+        if (!customer.email?.endsWith("@example.invalid")) {
+          throw new QaCustomerError("Mode uji lokal: pilih customer yang berawalan [UJI].");
         }
+        // The title is marked automatically so nobody has to remember to type it.
+        const qaTitle = /^\[UJI\]/i.test(parsed.data.title) ? parsed.data.title : `[UJI] ${parsed.data.title}`;
         const referenceNo = `QA-${randomUUID().replaceAll("-", "").slice(0, 24)}`;
         const [record] = await tx
           .insert(businessTransactions)
@@ -413,7 +424,7 @@ export async function createTransaction(
             customerId: customer.id,
             customerSnapshot,
             ownerId: user.id,
-            title: parsed.data.title,
+            title: qaTitle.slice(0, 220),
             dataClass: "test",
           })
           .returning({ id: businessTransactions.id });
@@ -468,12 +479,60 @@ export async function createTransaction(
       message: "Transaksi berhasil dibuat. Menyiapkan halaman pekerjaan.",
       transactionId: transaction.id,
     };
-  } catch {
+  } catch (error) {
     return {
       status: "error",
-      message: "Transaksi belum tersimpan. Periksa data lalu coba lagi.",
+      message:
+        error instanceof QaCustomerError ? error.message : "Transaksi belum tersimpan. Periksa data lalu coba lagi.",
     };
   }
+}
+
+type OperationsDatabase = NonNullable<ReturnType<typeof getDatabase>>;
+type OperationsTx = Parameters<Parameters<OperationsDatabase["transaction"]>[0]>[0];
+
+/** Sets the order's payment status from the verified payments against the issued invoices. */
+async function refreshPaymentStatus(tx: OperationsTx, transactionId: string) {
+  const [invoice] = await tx
+    .select({
+      total: sql<string>`coalesce(sum(${transactionInvoices.amount}) filter (where ${transactionInvoices.status} in ('issued', 'sent', 'partial', 'paid', 'overdue')), 0)`,
+    })
+    .from(transactionInvoices)
+    .where(eq(transactionInvoices.transactionId, transactionId));
+  const [payments] = await tx
+    .select({
+      total: sql<string>`coalesce(sum(${transactionFinancialEntries.amount}) filter (where ${transactionFinancialEntries.status} = 'verified' and ${transactionFinancialEntries.direction} = 'in' and ${transactionFinancialEntries.kind} = 'customer_payment'), 0)`,
+    })
+    .from(transactionFinancialEntries)
+    .where(eq(transactionFinancialEntries.transactionId, transactionId));
+  const [waiting] = await tx
+    .select({ total: sql<number>`count(*)` })
+    .from(transactionFinancialEntries)
+    .where(
+      and(
+        eq(transactionFinancialEntries.transactionId, transactionId),
+        eq(transactionFinancialEntries.kind, "customer_payment"),
+        eq(transactionFinancialEntries.direction, "in"),
+        eq(transactionFinancialEntries.status, "unverified"),
+      ),
+    );
+  const invoiced = moneyCents(invoice?.total ?? "0");
+  const received = moneyCents(payments?.total ?? "0");
+  // With nothing verified (for example after a payment was voided) the order goes back to waiting.
+  const paymentStatus =
+    received > BigInt(0)
+      ? invoiced > BigInt(0) && received >= invoiced
+        ? "verified"
+        : "partial"
+      : Number(waiting?.total ?? 0) > 0
+        ? "payment_recorded"
+        : invoiced > BigInt(0)
+          ? "awaiting_payment"
+          : "awaiting_invoice";
+  await tx
+    .update(businessTransactions)
+    .set({ paymentStatus, updatedAt: new Date() })
+    .where(eq(businessTransactions.id, transactionId));
 }
 
 export async function recordTransactionPayment(formData: FormData) {
@@ -544,6 +603,10 @@ export async function recordTransactionPayment(formData: FormData) {
         );
       if (!proof) throw new Error("Bukti pembayaran tidak ditemukan di transaksi ini.");
     }
+    // An administrator is the person who would verify the payment anyway, so their entry is confirmed at once.
+    // A payment noted by sales still waits for an administrator to check it.
+    const autoVerified = user.role === "admin";
+    const now = new Date();
     const [record] = await tx
       .insert(transactionFinancialEntries)
       .values({
@@ -553,24 +616,99 @@ export async function recordTransactionPayment(formData: FormData) {
         kind: "customer_payment",
         direction: "in",
         amount: input.amount,
-        occurredAt: new Date(),
+        occurredAt: now,
         reference: input.reference ?? null,
         proofDocumentId: input.proofDocumentId ?? null,
+        ...(autoVerified ? { status: "verified" as const, verifiedBy: user.id, verifiedAt: now } : {}),
       })
       .returning({ id: transactionFinancialEntries.id });
-    await tx
-      .update(businessTransactions)
-      .set({ paymentStatus: "payment_recorded", updatedAt: new Date() })
-      .where(eq(businessTransactions.id, input.transactionId));
+    if (autoVerified) await refreshPaymentStatus(tx, input.transactionId);
+    else
+      await tx
+        .update(businessTransactions)
+        .set({ paymentStatus: "payment_recorded", updatedAt: now })
+        .where(eq(businessTransactions.id, input.transactionId));
     await tx.insert(auditLogs).values({
       actorId: user.id,
       action: "transaction.payment_recorded",
       entityType: "transaction",
       entityId: input.transactionId,
-      metadata: { entryId: record.id, amount: input.amount, hasProof: Boolean(input.proofDocumentId) },
+      metadata: {
+        entryId: record.id,
+        amount: input.amount,
+        hasProof: Boolean(input.proofDocumentId),
+        autoVerified,
+      },
     });
   });
   revalidatePath(`/admin/transactions/${input.transactionId}`);
+}
+
+/**
+ * Voids a payment that was entered wrongly (wrong amount, duplicate). The entry is kept with its reason and
+ * no longer counts as money received; the audit log records who voided it. This is also the way out when an
+ * invoice cannot be cancelled because the payments recorded are more than the remaining invoices cover.
+ */
+export async function voidTransactionPayment(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const user = await actor("owner");
+  const entryId = z.string().uuid().parse(value(formData, "entryId"));
+  const reason = value(formData, "reason");
+  const database = getDatabase();
+  if (!database) throw new Error("Database belum terhubung.");
+  const [target] = await database
+    .select({ transactionId: transactionFinancialEntries.transactionId })
+    .from(transactionFinancialEntries)
+    .where(eq(transactionFinancialEntries.id, entryId));
+  if (!target) return { ok: false, message: "Pembayaran tidak ditemukan. Muat ulang halaman." };
+  const parentId = target.transactionId;
+  if (reason.length < 5 || reason.length > 300)
+    return { ok: false, message: "Tulis alasan pembatalan minimal 5 karakter." };
+  const outcome = await database.transaction(async (tx) => {
+    await tx.execute(sql`select id from business_transactions where id = ${parentId} for update`);
+    const [open] = await tx
+      .select({ id: businessTransactions.id })
+      .from(businessTransactions)
+      .where(
+        and(
+          eq(businessTransactions.id, target.transactionId),
+          sql`${businessTransactions.cancelledAt} is null`,
+          sql`${businessTransactions.fulfilmentStatus} <> 'completed'`,
+        ),
+      );
+    if (!open) return "closed" as const;
+    const [voided] = await tx
+      .update(transactionFinancialEntries)
+      .set({ status: "voided", notes: reason })
+      .where(
+        and(
+          eq(transactionFinancialEntries.id, entryId),
+          sql`${transactionFinancialEntries.status} in ('unverified', 'verified')`,
+          eq(transactionFinancialEntries.kind, "customer_payment"),
+          eq(transactionFinancialEntries.direction, "in"),
+        ),
+      )
+      .returning({ amount: transactionFinancialEntries.amount });
+    if (!voided) return "missing" as const;
+    await refreshPaymentStatus(tx, target.transactionId);
+    await tx.insert(auditLogs).values({
+      actorId: user.id,
+      action: "transaction.payment_voided",
+      entityType: "transaction",
+      entityId: target.transactionId,
+      metadata: { entryId, amount: voided.amount, reason },
+    });
+    return "voided" as const;
+  });
+  revalidatePath(`/admin/transactions/${parentId}`);
+  if (outcome === "voided")
+    return { ok: true, message: "Pembayaran dibatalkan dan tidak lagi dihitung sebagai uang diterima." };
+  return {
+    ok: false,
+    message:
+      outcome === "closed"
+        ? "Transaksi sudah ditutup atau dibatalkan, jadi pembayaran tidak bisa dibatalkan."
+        : "Pembayaran ini sudah dibatalkan atau tidak ditemukan.",
+  };
 }
 
 export async function verifyTransactionPayment(formData: FormData) {
@@ -613,27 +751,7 @@ export async function verifyTransactionPayment(formData: FormData) {
         amount: transactionFinancialEntries.amount,
       });
     if (!verified) throw new Error("Pembayaran sudah diverifikasi atau tidak ditemukan.");
-    const [invoice] = await tx
-      .select({
-        total: sql<string>`coalesce(sum(${transactionInvoices.amount}) filter (where ${transactionInvoices.status} in ('issued', 'sent', 'partial', 'paid', 'overdue')), 0)`,
-      })
-      .from(transactionInvoices)
-      .where(eq(transactionInvoices.transactionId, verified.transactionId));
-    const [payments] = await tx
-      .select({
-        total: sql<string>`coalesce(sum(${transactionFinancialEntries.amount}) filter (where ${transactionFinancialEntries.status} = 'verified' and ${transactionFinancialEntries.direction} = 'in' and ${transactionFinancialEntries.kind} = 'customer_payment'), 0)`,
-      })
-      .from(transactionFinancialEntries)
-      .where(eq(transactionFinancialEntries.transactionId, verified.transactionId));
-    const invoiced = moneyCents(invoice?.total ?? "0");
-    const received = moneyCents(payments?.total ?? "0");
-    await tx
-      .update(businessTransactions)
-      .set({
-        paymentStatus: invoiced > BigInt(0) && received >= invoiced ? "verified" : "partial",
-        updatedAt: new Date(),
-      })
-      .where(eq(businessTransactions.id, verified.transactionId));
+    await refreshPaymentStatus(tx, verified.transactionId);
     await tx.insert(auditLogs).values({
       actorId: user.id,
       action: "transaction.payment_verified",

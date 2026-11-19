@@ -11,7 +11,8 @@ function load(relativePath, dependencies = {}) {
   const loaded = new Module(filename, module);
   loaded.filename = filename;
   loaded.paths = module.paths;
-  loaded.require = (name) => dependencies[name] ?? require(name);
+  loaded.require = (name) =>
+    name === "./document-labels" ? require("./helpers/document-labels.cjs") : (dependencies[name] ?? require(name));
   loaded._compile(
     ts.transpileModule(readFileSync(filename, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -96,4 +97,48 @@ test("render surat menampilkan diskon, DPP dan hanya lampiran terpilih; HTML pel
   const template = readFileSync(join(__dirname, "../docs/templates/penawaran-docgen.html"), "utf8");
   assert.match(template, /{{{baris_barang}}}/);
   assert.match(template, /{{{lampiran}}}/);
+});
+
+test("Tanpa diskon, kolom Discount dan dua baris diskon tidak dicetak di surat penawaran", () => {
+  const build = (discountKind, discountValue) =>
+    quotationRenderData({
+      number: "UJI-002",
+      version: 1,
+      issuedAt: new Date("2026-11-10T08:00:00+07:00"),
+      transactionNo: "TRX-UJI",
+      customerName: "PT Contoh",
+      letter: defaultQuotationLetter("Spacer", "Bandung"),
+      lines: [
+        {
+          description: "Spacer",
+          quantity: "10",
+          unit: "pcs",
+          unitPrice: "1000",
+          taxRate: "12",
+          taxMethod: "dpp_11_12",
+          discountKind,
+          discountValue,
+        },
+      ],
+      attachments: [],
+      issuer: {
+        legalName: "Penerbit",
+        address: "Bandung",
+        phone: "000",
+        email: "a@example.invalid",
+        website: "example.invalid",
+        signerName: "A",
+        signerTitle: "B",
+        logoDataUri: "",
+      },
+    });
+  const none = build("none", "0");
+  assert.equal(none.kepala_diskon, "");
+  assert.equal(none.baris_diskon, "");
+  assert.equal([...none.baris_barang.matchAll(/<td>/g)].length, 7, "seven cells, no discount cell");
+  const some = build("percent", "10");
+  assert.equal(some.kepala_diskon, "<th>Discount</th>");
+  assert.match(some.baris_diskon, /Discount<\/td><td>-Rp/);
+  assert.match(some.baris_diskon, /Total Price After Discount/);
+  assert.equal([...some.baris_barang.matchAll(/<td>/g)].length, 8);
 });

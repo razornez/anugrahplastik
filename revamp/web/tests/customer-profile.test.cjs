@@ -90,13 +90,13 @@ test("PDF preview uses the real compiler and a sandbox instead of duplicate mock
   assert.match(route, /cache-control": "no-store"/);
   assert.match(compiler, /\/brand\/quotation-logo\.png/);
   assert.match(compiler, /background:#102b49/);
-  assert.match(compiler, /@media screen\{body\{padding:17mm 5mm 19mm!important\}\}/);
+  assert.match(compiler, /@media screen\{body\{padding:24mm!important\}\}/);
   for (const template of [
     "penawaran-docgen.html",
     "invoice-resmi-docgen.html",
     "surat-jalan-docgen.html",
     "bast-docgen.html",
   ]) {
-    assert.match(read(`docs/templates/${template}`), /margin: (?:16|17)mm 5mm (?:18|19)mm;/);
+    assert.match(read(`docs/templates/${template}`), /margin: 24mm;/);
   }
 });

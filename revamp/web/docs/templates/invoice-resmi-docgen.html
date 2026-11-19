@@ -6,7 +6,7 @@
     <style>
       @page {
         size: A4;
-        margin: 16mm 5mm 18mm;
+        margin: 24mm;
         @top-center {
           content: "CV. ANUGRAHPLASTIK MANDIRI BANDUNG  |  {{nomor_invoice}}";
           color: #52647a;
@@ -337,20 +337,145 @@
         border-color: #59677a;
         border-radius: 0;
       }
+      /* Revision November 2026: A4 margins 2.4 cm, English headings, larger footer, clearer tables. */
+      @page {
+        size: A4;
+        margin: 24mm;
+        @bottom-right {
+          content: "Page " counter(page);
+          color: #3b4c61;
+          font:
+            9px Arial,
+            Helvetica,
+            sans-serif;
+        }
+      }
+      body {
+        font-size: 10.5px;
+      }
+      .label {
+        color: #0d66b8;
+        font-size: 8.5px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .address-lines {
+        white-space: pre-line;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      thead th {
+        border-color: #0d3f73;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 8.5px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      tbody tr:nth-child(even) td {
+        background: #f3f7fb;
+      }
+      th:nth-child(n),
+      td:nth-child(n) {
+        width: auto;
+        text-align: left;
+      }
+      th:nth-child(1),
+      td:nth-child(1) {
+        width: 5%;
+        text-align: center;
+      }
+      th:nth-child(2),
+      td:nth-child(2) {
+        width: 24%;
+      }
+      th:nth-child(3),
+      td:nth-child(3) {
+        width: 11%;
+      }
+      th:nth-child(4),
+      td:nth-child(4) {
+        width: 9%;
+        text-align: right;
+      }
+      th:nth-child(5),
+      td:nth-child(5) {
+        width: 7%;
+      }
+      th:nth-child(6),
+      td:nth-child(6),
+      th:nth-child(7),
+      td:nth-child(7),
+      th:nth-child(8),
+      td:nth-child(8) {
+        width: 14.6%;
+        text-align: right;
+      }
+      td.money,
+      td.number {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      table.summary {
+        width: 56%;
+        margin: 12px 0 0 auto;
+        break-inside: avoid;
+      }
+      table.summary th,
+      table.summary td {
+        width: auto;
+        border: 0;
+        border-bottom: 1px solid #dbe4ed;
+        background: transparent;
+        padding: 6px 8px;
+        color: #18212d;
+        font-size: 10px;
+        letter-spacing: 0;
+        text-transform: none;
+      }
+      table.summary th {
+        font-weight: 600;
+        text-align: left;
+      }
+      table.summary td {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        white-space: nowrap;
+      }
+      table.summary tr.grand th,
+      table.summary tr.grand td {
+        border: 0;
+        background: #0d3f73;
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 800;
+        padding: 10px 8px;
+      }
+      footer {
+        margin-top: 28px;
+        border-top: 3px solid #0d66b8;
+        padding-top: 10px;
+        color: #253547;
+        font-size: 10px;
+        line-height: 1.55;
+      }
     </style>
   </head>
   <body>
     {{#if isDummy}}
-    <div class="watermark">DRAF CONTOH - BUKAN DOKUMEN RESMI</div>
+    <div class="watermark">SAMPLE DRAFT - NOT AN OFFICIAL DOCUMENT</div>
     {{/if}} {{#if isPreview}}
-    <div class="watermark">PRATINJAU DESAIN - BUKAN DOKUMEN UNTUK PELANGGAN</div>
+    <div class="watermark">DESIGN PREVIEW - NOT A CUSTOMER DOCUMENT</div>
     {{/if}}
     <header>
       <div class="brand">
         {{{logo}}}
         <div>
           <div class="brand-name">{{penerbit}}</div>
-          <div class="brand-meta">Spesialis injeksi plastik, spare part, rubber, logam, dan lain-lain</div>
+          <div class="brand-meta">Specialist in plastic injection, spare parts, rubber, metal, and more</div>
         </div>
       </div>
       <div>
@@ -366,28 +491,39 @@
     </div>
     <div class="grid">
       <div class="block">
-        <span class="label">Ditagihkan kepada</span><strong>{{nama_pelanggan}}</strong
-        ><br />{{alamat_pelanggan}}<br />NPWP: {{npwp_pelanggan}}
+        <span class="label"><!--L:label_bill_to-->Bill To<!--/L--></span><strong>{{nama_pelanggan}}</strong><br /><span
+          class="address-lines"
+          >{{alamat_pelanggan}}</span
+        ><br />NPWP: {{npwp_pelanggan}}
       </div>
       <div class="block">
-        <span class="label">Rincian dokumen</span>
-        <div class="fact"><span>Tanggal</span><b>{{tanggal}}</b></div>
-        <div class="fact"><span>Jatuh tempo</span><b>{{jatuh_tempo}}</b></div>
-        <div class="fact"><span>Nomor PO</span><b>{{nomor_po}}</b></div>
-        <div class="fact"><span>Transaksi</span><b>{{nomor_transaksi}}</b></div>
+        <span class="label"><!--L:label_invoice_details-->Invoice Details<!--/L--></span>
+        <div class="fact">
+          <span><!--L:label_date-->Date<!--/L--></span><b>{{tanggal}}</b>
+        </div>
+        <div class="fact">
+          <span><!--L:label_due_date-->Due Date<!--/L--></span><b>{{jatuh_tempo}}</b>
+        </div>
+        <div class="fact">
+          <span><!--L:label_po_number-->PO Number<!--/L--></span><b>{{nomor_po}}</b>
+        </div>
+        <div class="fact">
+          <span><!--L:label_transaction-->Transaction<!--/L--></span><b>{{nomor_transaksi}}</b>
+        </div>
       </div>
     </div>
     <h2>{{pekerjaan}}</h2>
-    <table aria-label="Rincian barang dan diskon">
+    <table aria-label="Items">
       <thead>
         <tr>
-          <th>No.</th>
-          <th>Deskripsi</th>
-          <th>Jumlah</th>
-          <th>Material</th>
-          <th>Harga satuan</th>
-          <th>Total price</th>
-          <th>Diskon</th>
+          <th><!--L:label_col_no-->No<!--/L--></th>
+          <th><!--L:label_col_description-->Description<!--/L--></th>
+          <th><!--L:label_col_material-->Material<!--/L--></th>
+          <th><!--L:label_col_quantity-->Quantity<!--/L--></th>
+          <th><!--L:label_col_unit-->Unit<!--/L--></th>
+          <th><!--L:label_col_price-->Price<!--/L--></th>
+          <th><!--L:label_col_total_price-->Total Price<!--/L--></th>
+          {{{kepala_diskon}}}
         </tr>
       </thead>
       <tbody>
@@ -395,34 +531,28 @@
       </tbody>
     </table>
     <p class="item-note">{{catatan_item}} {{catatan_referensi}}</p>
-    <div class="totals">
-      <div><span>{{label_total_harga}}</span><span>{{total_harga}}</span></div>
-      <div><span>Diskon</span><span>-{{diskon}}</span></div>
-      <div><span>{{label_subtotal}}</span><span>{{nilai_setelah_diskon}}</span></div>
-      <div><span>PPN barang / DP</span><span>{{ppn_barang}}</span></div>
-      <div><span>Total sebelum penerapan DP</span><span>{{total_barang}}</span></div>
-      <div><span>DP yang diterapkan</span><span>-{{dp_diterapkan}}</span></div>
-      <div class="due"><span>Jumlah harus dibayar</span><span>{{total_tagihan}}</span></div>
-    </div>
-    <p class="item-note" style="text-align: right">
-      Rincian pajak tagihan ini: dasar setelah DP {{dpp}} · DPP nilai lain (bila berlaku) {{dpp_nilai_lain}} · PPN
-      setelah penerapan DP {{ppn}}.
-    </p>
+    <table class="summary" aria-label="Summary">
+      <tbody>
+        {{{ringkasan}}}
+      </tbody>
+    </table>
     <div class="footer-grid">
       <div>
-        <span class="label">Syarat pembayaran</span>
+        <span class="label"><!--L:label_payment_terms-->Payment Terms<!--/L--></span>
         <p>{{syarat_bayar}}</p>
         <div class="bank"><b>{{bank}}</b><br />{{nomor_rekening}}<br />a.n. {{nama_rekening}}</div>
       </div>
       <div class="sign">
-        <span>Hormat kami,</span>
+        <span><!--L:signatureLabel-->Yours sincerely,<!--/L--></span>
         <div class="sign-name">{{penanda_tangan}}</div>
         <div>{{jabatan}}</div>
       </div>
     </div>
     <footer>
-      Invoice komersial ini bukan faktur pajak resmi. NPWP penerbit: {{npwp_penerbit}}. Cantumkan nomor invoice saat
-      konfirmasi pembayaran.
+      <!--L:label_footer_tax_note-->This commercial invoice is not an official tax invoice (faktur pajak).<!--/L-->
+      <!--L:label_footer_npwp-->Issuer NPWP:<!--/L-->
+      {{npwp_penerbit}}.
+      <!--L:label_footer_quote_number-->Please quote the invoice number when confirming payment.<!--/L-->
     </footer>
   </body>
 </html>

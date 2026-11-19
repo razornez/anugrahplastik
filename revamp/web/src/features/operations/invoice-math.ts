@@ -33,16 +33,39 @@ export function formatInvoiceNumber(sequence: number, year: number, month: numbe
   return `INV/AMB/${String(sequence).padStart(3, "0")}/${months[month - 1]}/${year}`;
 }
 
-export function calculateDpInvoice(lines: InvoiceSourceLine[], amount: string) {
+/** A DP requested as a percentage of, or an amount out of, the order value after discount and before tax. */
+export type DpRequest = { mode: "percent" | "amount"; value: string };
+
+/**
+ * DP invoice: the DP is a share of the order after discount (before tax). Its tax basis
+ * (DPP Nilai Lain) and PPN are the same share of the quotation's, so each line keeps its
+ * own tax method. Grand total = DP + PPN; that grand total is what is billed and later
+ * credited against the delivery and settlement invoices.
+ */
+export function calculateDpInvoice(lines: InvoiceSourceLine[], request: DpRequest) {
   const quote = calculateQuote(lines);
-  const total = money(quote.total);
-  const billed = money(amount);
-  if (billed <= BigInt(0) || billed > total)
-    throw new Error("DP harus lebih dari nol dan tidak boleh melebihi nilai order.");
-  const tax = roundDivide(money(quote.tax) * billed, total);
-  const dpp = roundDivide(money(quote.dpp) * billed, total);
+  const base = money(quote.subtotal);
+  if (base <= BigInt(0)) throw new Error("Nilai order setelah diskon harus lebih dari nol.");
+  let percentBasisPoints: bigint | null = null;
+  let net: bigint;
+  if (request.mode === "percent") {
+    if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(request.value)) throw new Error("Persentase DP tidak valid.");
+    percentBasisPoints = money(request.value);
+    if (percentBasisPoints <= BigInt(0) || percentBasisPoints > BigInt(10000))
+      throw new Error("Persentase DP harus lebih dari 0% dan paling banyak 100%.");
+    net = roundDivide(base * percentBasisPoints, BigInt(10000));
+  } else {
+    net = money(request.value);
+  }
+  if (net <= BigInt(0) || net > base)
+    throw new Error("DP harus lebih dari nol dan tidak boleh melebihi nilai order setelah diskon.");
+  const gross = roundDivide(money(quote.gross) * net, base);
+  const tax = roundDivide(money(quote.tax) * net, base);
+  const dpp = roundDivide(money(quote.dpp) * net, base);
   return {
     kind: "dp" as const,
+    dpMode: request.mode,
+    dpPercent: percentBasisPoints === null ? null : centsText(percentBasisPoints),
     referenceLines: quote.lines.map((line, index) => ({
       ...line,
       lineId: lines[index].id,
@@ -51,16 +74,16 @@ export function calculateDpInvoice(lines: InvoiceSourceLine[], amount: string) {
     referenceGross: quote.gross,
     referenceDiscount: quote.discount,
     referenceTotal: quote.total,
-    gross: amount,
-    discount: "0.00",
-    goodsSubtotal: centsText(billed - tax),
+    gross: centsText(gross),
+    discount: centsText(gross - net),
+    goodsSubtotal: centsText(net),
     goodsTax: centsText(tax),
-    goodsTotal: centsText(billed),
-    subtotal: centsText(billed - tax),
+    goodsTotal: centsText(net + tax),
+    subtotal: centsText(net),
     dpp: centsText(dpp),
     tax: centsText(tax),
     dpApplied: "0.00",
-    amountDue: centsText(billed),
+    amountDue: centsText(net + tax),
   };
 }
 
@@ -177,5 +200,42 @@ export function calculateDeliveryInvoice(input: {
     tax: centsText(sum("tax") - creditTax),
     dpApplied: centsText(applied),
     amountDue: centsText(sum("total") - applied),
+  };
+}
+
+/**
+ * Settlement (pelunasan): bills every quantity not invoiced yet, without needing a shipment,
+ * and automatically deducts the DP that is issued, not yet applied, and covered by verified payments.
+ */
+export function calculateSettlementInvoice(input: {
+  lines: InvoiceSourceLine[];
+  previouslyBilled: InvoiceQuantity[];
+  priorDpApplied: string;
+  dpIssued: string;
+  dpTax: string;
+  dpDpp: string;
+  verifiedPayments: string;
+}) {
+  const billed = new Map<string, bigint>();
+  for (const item of input.previouslyBilled)
+    billed.set(item.lineId, (billed.get(item.lineId) ?? BigInt(0)) + quantity(item.quantity));
+  const remaining = input.lines.flatMap((line) => {
+    const left = quantity(line.quantity) - (billed.get(line.id) ?? BigInt(0));
+    return left > BigInt(0) ? [{ lineId: line.id, quantity: quantityText(left) }] : [];
+  });
+  if (!remaining.length) throw new Error("Semua barang dalam order sudah ditagih.");
+  const base = { ...input, shipment: remaining };
+  const withoutDp = calculateDeliveryInvoice({ ...base, dpApplied: "0" });
+  const available = [money(input.dpIssued), money(input.verifiedPayments)].reduce((low, value) =>
+    value < low ? value : low,
+  );
+  const unapplied = available - money(input.priorDpApplied);
+  const goodsTotal = money(withoutDp.goodsTotal);
+  const applied = unapplied <= BigInt(0) ? BigInt(0) : unapplied > goodsTotal ? goodsTotal : unapplied;
+  const result = applied ? calculateDeliveryInvoice({ ...base, dpApplied: centsText(applied) }) : withoutDp;
+  return {
+    ...result,
+    kind: "settlement" as const,
+    dpUnapplied: centsText(money(input.dpIssued) - money(input.priorDpApplied) - applied),
   };
 }

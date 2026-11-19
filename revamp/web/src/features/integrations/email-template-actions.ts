@@ -21,6 +21,7 @@ import {
   emailTemplateVersions,
 } from "@/lib/database/schema";
 import { preparePrivateDestination, removePrivateFile, safeOriginalName } from "@/features/operations/private-storage";
+import { unscannedAttachmentRefusal, verifiedAttachmentType } from "@/features/security/attachment-type";
 import { scanBytes } from "@/features/security/malware-scanner";
 import {
   buildBrandedEmailDocument,
@@ -73,6 +74,8 @@ export async function uploadEmailTemplateAttachment(
   const bytes = Buffer.from(await file.arrayBuffer());
   const scan = await scanBytes(bytes);
   if (scan.status === "malware") return { error: "File ditolak karena terdeteksi berbahaya." };
+  const verifiedType = await verifiedAttachmentType(bytes);
+  if (scan.status !== "clean" && !verifiedType) return { error: unscannedAttachmentRefusal };
   const filename = safeOriginalName(file.name);
   const now = new Date();
   const relativePath = join(
@@ -89,7 +92,7 @@ export async function uploadEmailTemplateAttachment(
         templateId: templateId.data,
         storagePath: relativePath,
         filename,
-        mimeType: file.type.slice(0, 160) || "application/octet-stream",
+        mimeType: verifiedType ?? (file.type.slice(0, 160) || "application/octet-stream"),
         size: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
         scanStatus: scan.status,
@@ -559,9 +562,9 @@ export async function previewEmailTemplate(key: TemplateKey, raw: unknown, rawSh
   const variables = {
     customerName: latest?.customerName ?? "—",
     transactionNo: latest?.transactionNo ?? "—",
-    documentName: "Surat penawaran",
+    documentName: "quotation",
     senderName: user.name,
-    message: "Isi pesan untuk pratinjau.",
+    message: "Message body for the preview.",
   };
   const result =
     key === "layout"
@@ -601,10 +604,10 @@ export async function sendEmailTemplateTest(formData: FormData) {
   const variables = {
     customerName: "PT Preview Internal",
     transactionNo: "TEST-0001",
-    documentName: templateLabels[key],
+    documentName: templateLabels[key].toLowerCase(),
     senderName: user.name,
-    originalSubject: "Pesan pelanggan",
-    message: "Email uji internal.",
+    originalSubject: "Customer message",
+    message: "Internal test email.",
   };
   const rendered =
     key === "layout"

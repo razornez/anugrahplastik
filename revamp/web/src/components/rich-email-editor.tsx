@@ -12,6 +12,7 @@ import { useId, useRef, useState } from "react";
 import { uploadEmailTemplateImage } from "@/features/integrations/email-template-actions";
 import type { EmailNode } from "@/features/integrations/email-templates";
 import { emailVariableLabels } from "./email-variable-labels";
+import { serializableEmailDocument } from "./email-editor-document";
 
 const EmailVariable = Node.create({
   name: "emailVariable",
@@ -74,7 +75,7 @@ export function RichEmailEditor({
     immediatelyRender: false,
     editorProps: { attributes: { role: "textbox", "aria-label": "Isi email", "aria-multiline": "true" } },
     onUpdate({ editor: instance }) {
-      const next = instance.getJSON() as EmailNode;
+      const next = serializableEmailDocument(instance.getJSON() as EmailNode);
       setValue(next);
       onChange?.(next);
     },

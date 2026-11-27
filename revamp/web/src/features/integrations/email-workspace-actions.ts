@@ -166,6 +166,12 @@ export async function saveEmailDraft(
   try {
     return { ok: true as const, ...(await saveDraft(id, revision, input)) };
   } catch (error) {
+    if (error instanceof Error && error.message.includes("temporary client reference"))
+      return {
+        ok: false as const,
+        error:
+          "Editor email perlu dimuat ulang agar tautan dapat disimpan. Salin isi pesan terlebih dahulu, lalu muat ulang halaman.",
+      };
     return { ok: false as const, error: error instanceof Error ? error.message : "Draf belum tersimpan. Coba lagi." };
   }
 }

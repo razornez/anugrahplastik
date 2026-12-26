@@ -1,5 +1,8 @@
 import type { IntegrationHealth, IntegrationHealthLevel } from "./integration-health";
 
+/** Keep in step with ops/systemd/anugrahplastik-integrations-mail.timer. */
+const MAIL_SYNC_INTERVAL_MS = 2 * 60_000;
+
 type SchedulerHealth = {
   level: "needs-test" | "healthy" | "attention";
   label: string;
@@ -95,7 +98,7 @@ export function getMailboxOperationalHealth({
       nextExpectedAt: null,
     };
 
-  const nextExpectedAt = schedulerLastRunAt ? new Date(schedulerLastRunAt.getTime() + 5 * 60_000) : null;
+  const nextExpectedAt = schedulerLastRunAt ? new Date(schedulerLastRunAt.getTime() + MAIL_SYNC_INTERVAL_MS) : null;
   if (scheduler.level !== "healthy")
     return {
       level: "attention" as IntegrationHealthLevel,
@@ -111,6 +114,7 @@ export function getMailboxOperationalHealth({
     label: "Email siap digunakan",
     summary: "Mailbox dapat diakses dan pembaruan otomatis VPS berjalan.",
     recovery: "Tidak ada tindakan yang diperlukan.",
-    nextExpectedAt: nextExpectedAt && nextExpectedAt > now ? nextExpectedAt : new Date(now.getTime() + 5 * 60_000),
+    nextExpectedAt:
+      nextExpectedAt && nextExpectedAt > now ? nextExpectedAt : new Date(now.getTime() + MAIL_SYNC_INTERVAL_MS),
   };
 }

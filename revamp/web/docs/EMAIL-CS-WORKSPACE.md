@@ -12,6 +12,12 @@ Save the draft, prepare a server-owned snapshot, inspect recipients and attachme
 
 `sent` means the SMTP server accepted the message, not that the recipient received or read it. `partial` records accepted/rejected addresses separately. Only explicitly rejected recipients may be prepared in a new draft; the user must inspect and confirm it again. `uncertain` and a stuck `pending` must not be retried automatically. Check the provider's sent folder/logs before deciding whether another message is appropriate. A database failure after SMTP acceptance leaves the attempt blocked rather than making it retryable.
 
+An attempt is `failed` (and may be retried) when the connection or login never succeeded, or when the server answered with an explicit refusal. A drop or timeout after the message stream opened is `uncertain`, because the server may already hold the message. The server answer, including the queue ID needed in cPanel **Track Delivery**, or the failure reason is stored encrypted with the attempt and shown to its sender and administrators.
+
+Mailbox sync reads each delivery report and matches the original Message-ID inside it, because relays commonly omit `References`. A failed report marks the attempt `bounced`, stores the diagnostic and notifies the sender, with or without a linked transaction. A delay notice changes nothing: the relay is still retrying.
+
+Accepted mail can still be filtered later. Outgoing mail travels through the hosting relay (MailChannels), which records its verdict in the `X-MC-Relay` header of the received message. Check that header, SPF and DKIM before blaming the application.
+
 PDF/JPG/PNG/WebP files are private, validated and checksummed. The limit is five attachments and 10 MB including inline template images. Known transaction PDF checksums are rejected by the generic uploader: document delivery must use the guarded Transaksi action. Existing official-document and example-recipient gates are unchanged.
 
 The Transaksi action now prepares a private Email CS draft, not a direct send. Its server-owned document reference freezes the version and checksum. The final preview includes the mandatory PDF; recipient/customer, quotation currency, invoice snapshot, current shipment, private bytes and document permissions are checked again under the transaction lock before claiming delivery. Contract and STB email delivery are refused. A simulated attempt is linked back to the transaction but does not mark the PDF as sent.

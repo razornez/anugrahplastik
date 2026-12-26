@@ -359,10 +359,12 @@ test("Local database: draft ownership, revisions, frozen preview, SMTP outcomes 
         const conversations = compile(resolve(__dirname, "../src/features/integrations/email-conversations.ts"), stubs);
         let imapConnections = 0;
         let changedValidity = false;
+        let incoming = [];
+        let fetching = false;
         const mime = Buffer.from(
           "From: fixture@example.invalid\r\nTo: sender@example.invalid\r\nSubject: TEST ONLY\r\n\r\nCached fixture",
         );
-        class FakeImap {
+        class FakeImap extends require("node:events") {
           async connect() {
             imapConnections++;
           }
@@ -378,23 +380,32 @@ test("Local database: draft ownership, revisions, frozen preview, SMTP outcomes 
             return { release() {} };
           }
           async search() {
-            return [1];
+            return [1, ...(this.path === "INBOX" ? incoming.map((item) => item.uid) : [])];
           }
-          async *fetch() {
-            yield {
-              uid: 1,
-              size: mime.length,
-              internalDate: new Date(),
-              envelope: {
-                from: [{ address: "fixture@example.invalid" }],
-                to: [{ address: "sender@example.invalid" }],
-                subject: "TEST ONLY IMAP",
-                messageId: `<fixture-${this.path}@example.invalid>`,
-              },
-              headers: Buffer.from("Reply-To: reply@example.invalid\r\nCc: copy@example.invalid\r\n\r\n"),
-            };
+          async *fetch(range) {
+            fetching = true;
+            const wanted = range.split(",").map(Number);
+            for (const item of incoming.filter((entry) => wanted.includes(entry.uid)))
+              yield { size: 1, internalDate: new Date(), headers: Buffer.from("X-Fixture: 1\r\n\r\n"), ...item };
+            fetching = false;
+            if (wanted.includes(1))
+              yield {
+                uid: 1,
+                size: mime.length,
+                internalDate: new Date(),
+                envelope: {
+                  from: [{ address: "fixture@example.invalid" }],
+                  to: [{ address: "sender@example.invalid" }],
+                  subject: "TEST ONLY IMAP",
+                  messageId: `<fixture-${this.path}@example.invalid>`,
+                },
+                headers: Buffer.from("Reply-To: reply@example.invalid\r\nCc: copy@example.invalid\r\n\r\n"),
+              };
           }
-          async download() {
+          async download(uid) {
+            assert.equal(fetching, false, "ImapFlow deadlocks when a command runs inside fetch");
+            const item = incoming.find((entry) => String(entry.uid) === uid);
+            if (item) return { content: require("node:stream").Readable.from([Buffer.from(item.source)]) };
             return { content: require("node:stream").Readable.from([mime]) };
           }
         }
@@ -418,6 +429,73 @@ test("Local database: draft ownership, revisions, frozen preview, SMTP outcomes 
         assert.equal(cursors.mailboxCursors.inbox.lastUid, 1);
         assert.equal(cursors.mailboxCursors.sent.lastUid, 1);
         assert.equal((await mailbox.syncMailbox()).synced, 0);
+
+        const outbox = {};
+        for (const [name, status] of [
+          ["failed", "sent"],
+          ["delayed", "sent"],
+          ["uncertain", "uncertain"],
+          ["untouched", "sent"],
+        ]) {
+          const id = require("node:crypto").randomUUID();
+          outbox[name] = id;
+          await tx.execute(
+            sql`insert into cs_email_outbox(id,to_address,subject,body_ciphertext,idempotency_key,status,message_id,sent_by) values (${id},'qa@example.invalid','TEST BOUNCE','fixture',${id},${status},${status === "uncertain" ? null : `<${id}@anugrahplastik.com>`},${owner.id})`,
+          );
+        }
+        const deliveryReport = (uid, name, action) => ({
+          uid,
+          envelope: {
+            from: [{ address: "MAILER-DAEMON@relay.example.invalid" }],
+            subject: action === "failed" ? "Undelivered Mail Returned to Sender" : "Delayed Mail (still being retried)",
+            messageId: `<report-${uid}@relay.example.invalid>`,
+          },
+          source: `Subject: report\r\n\r\nAction: ${action}\r\nDiagnostic-Code: smtp; 550 5.7.1 fixture\r\n\r\nMessage-ID: <${outbox[name]}@anugrahplastik.com>\r\n`,
+        });
+        incoming = [
+          deliveryReport(2, "failed", "failed"),
+          deliveryReport(3, "delayed", "delayed"),
+          deliveryReport(4, "uncertain", "failed"),
+          {
+            uid: 5,
+            internalDate: "not a date",
+            envelope: {
+              from: [{ address: "many@example.invalid", name: "nul\0name" }],
+              subject: "OVERSIZED HEADERS",
+              messageId: `<${"m".repeat(600)}@example.invalid>`,
+              inReplyTo: `<${"r".repeat(600)}@example.invalid>`,
+            },
+            headers: Buffer.from(
+              `Cc: ${Array.from({ length: 80 }, (_, index) => `person${index}@example-company.invalid`).join(", ")}\r\n\r\n`,
+            ),
+          },
+          {
+            ...deliveryReport(7, "failed", "failed"),
+            source:
+              "Subject: forged\r\n\r\nAction: failed\r\n\r\nMessage-ID: <------------------------------------@anugrahplastik.com>\r\nMessage-ID: <nul\0id@example.invalid>\r\n",
+          },
+          { uid: 6, envelope: { from: [{ address: "after@example.invalid" }], subject: "AFTER OVERSIZED" } },
+        ];
+        assert.equal(
+          (await mailbox.syncMailbox()).synced,
+          6,
+          "one oversized or forged message must not block later mail",
+        );
+        const statusOf = async (name) =>
+          (await tx.execute(sql`select status, result_ciphertext from cs_email_outbox where id=${outbox[name]}`))
+            .rows[0];
+        const bounced = await statusOf("failed");
+        assert.equal(bounced.status, "bounced", "ordinary mail without a transaction must report its bounce");
+        assert.equal(stubs["./secrets"].decryptSecret(bounced.result_ciphertext).bounce, "smtp; 550 5.7.1 fixture");
+        assert.equal((await statusOf("delayed")).status, "sent", "a delay notice is not a failure");
+        assert.equal((await statusOf("uncertain")).status, "bounced");
+        assert.equal((await statusOf("untouched")).status, "sent");
+        const alerts = (
+          await tx.execute(sql`select href from user_notifications where kind='email_bounce' and user_id=${owner.id}`)
+        ).rows.map((row) => row.href);
+        assert(alerts.includes(`/admin/email?folder=sent&email=outbox:${outbox.failed}`));
+        assert(!alerts.some((href) => href.includes(outbox.delayed)));
+        incoming = [];
         changedValidity = true;
         await assert.rejects(mailbox.fetchEmailBody("inbox", 1, "FIXTURE-INBOX"), /berubah/);
         changedValidity = false;

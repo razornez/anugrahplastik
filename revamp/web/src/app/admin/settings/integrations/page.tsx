@@ -233,7 +233,7 @@ export default async function IntegrationsPage({
           <small>
             {isLocalRuntime
               ? "Status provider berubah hanya setelah pemeriksaan manual."
-              : "Email setiap 5 menit · Google Ads diperiksa setiap 15 menit"}
+              : "Email setiap 2 menit · Google Ads diperiksa setiap 15 menit"}
           </small>
         </div>
       </section>

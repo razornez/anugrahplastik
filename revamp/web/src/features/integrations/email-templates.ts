@@ -57,7 +57,7 @@ const tokensByTemplate: Record<TemplateKey, readonly string[]> = {
 const purifier = createDOMPurify(new JSDOM("").window);
 const brandLogoCid = "brand-logo@anugrahplastik.com";
 
-type EmailAttachment = { filename: string; content: Buffer; cid: string };
+type EmailAttachment = { filename: string; contentType: string; content: Buffer; cid: string };
 
 export function escapeEmailText(text: string) {
   return text.replace(
@@ -356,6 +356,7 @@ export async function renderEmailDocument(content: EmailNode, variables: Record<
         imageCache.set(id, cid);
         attachments.push({
           filename: `${id}.${media.mimeType === "image/png" ? "png" : "jpg"}`,
+          contentType: media.mimeType,
           content: await readFile(privateFilePath(media.storagePath)),
           cid,
         });
@@ -445,7 +446,7 @@ async function brandedEmailShell({
   try {
     const content = await readFile(resolve(process.cwd(), "public", shell.logoPath.slice(1)));
     logo = `<img src="cid:${brandLogoCid}" alt="Anugrah Plastik" width="52" height="52" style="display:block;width:52px;height:52px;border:0;outline:none;text-decoration:none">`;
-    brandAttachment = { filename: "anugrah-plastik.png", content, cid: brandLogoCid };
+    brandAttachment = { filename: "anugrah-plastik.png", contentType: "image/png", content, cid: brandLogoCid };
   } catch {
     // Email stays legible when a local development checkout does not include the approved brand asset.
   }

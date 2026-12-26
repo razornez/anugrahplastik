@@ -205,7 +205,9 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
     try {
       const result = await confirmEmailDraft(preview.attemptId);
       if (result.ok) {
-        setSent(outgoingStatusLabel(result.status));
+        if (result.status === "failed")
+          setError(`Email tidak terkirim. ${result.reason ?? ""} Draf tetap tersimpan; periksa lalu coba lagi.`);
+        else setSent(outgoingStatusLabel(result.status));
         setPreview(null);
         dirty.current = false;
       } else setError(result.error);

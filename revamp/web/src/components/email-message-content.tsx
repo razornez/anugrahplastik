@@ -6,6 +6,7 @@ import { inlineArchivedTemplateImages } from "@/features/integrations/email-temp
 import { EmailHtmlPreview } from "@/components/integrations/email-html-preview";
 import { createProspectFromEmail } from "@/features/integrations/actions";
 import { startRejectedRecipientsDraft } from "@/features/integrations/email-workspace-actions";
+import { smtpFailureLabel, type DeliveryResult } from "@/features/integrations/email-workspace-model";
 import { getSession } from "@/lib/auth/session";
 
 type Record =
@@ -88,9 +89,7 @@ export async function EmailMessageContent({ picked }: { picked: Record }) {
   const attempt = "resultCiphertext" in picked ? picked : null;
   const canReview = Boolean(attempt && (attempt.sentBy === user?.id || user?.role === "admin"));
   const delivery =
-    canReview && attempt?.resultCiphertext
-      ? decryptSecret<{ accepted: string[]; rejected: string[] }>(attempt.resultCiphertext)
-      : null;
+    canReview && attempt?.resultCiphertext ? decryptSecret<DeliveryResult>(attempt.resultCiphertext) : null;
   return (
     <>
       {delivery && attempt?.status !== "simulated" ? (
@@ -98,6 +97,9 @@ export async function EmailMessageContent({ picked }: { picked: Record }) {
           <h3>Hasil penerimaan server email</h3>
           <p>Diterima server: {delivery.accepted.join(", ") || "Belum ada konfirmasi"}</p>
           <p>Ditolak server: {delivery.rejected.join(", ") || "Tidak tercatat"}</p>
+          {delivery.response ? <p>Jawaban server: {delivery.response}</p> : null}
+          {delivery.error ? <p>Alasan: {smtpFailureLabel(delivery.error)}</p> : null}
+          {delivery.bounce ? <p>Email dikembalikan: {delivery.bounce}</p> : null}
           <p>Penerimaan server bukan bukti bahwa email sudah masuk ke kotak masuk pelanggan.</p>
           {attempt?.status === "partial" ? (
             <form action={startRejectedRecipientsDraft}>

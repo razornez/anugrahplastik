@@ -3,6 +3,7 @@ import { AdminPageHeader } from "@/components/admin-page-header";
 import { Suspense } from "react";
 import { EmailMessageContent } from "@/components/email-message-content";
 import { MailboxRefreshControl } from "@/components/mailbox-refresh-control";
+import { InboxAutoRefresh } from "@/components/inbox-auto-refresh";
 import { EmailTransactionPicker } from "@/components/email-transaction-picker";
 import { getEmailRecord, getOutboxRecord } from "@/features/integrations/mail-service";
 import { getSession } from "@/lib/auth/session";
@@ -325,6 +326,7 @@ export default async function EmailPage({
   return (
     <section className="admin-page email-page">
       {!picked && !params.compose ? <EmailListScrollRestorer listUrl={listUrl} /> : null}
+      {folder === "inbox" && !picked && !params.compose ? <InboxAutoRefresh /> : null}
       <AdminPageHeader
         title="Email CS"
         description="Baca pesan pelanggan dan kelola balasan dari alamat resmi Anugrah Plastik."

@@ -143,7 +143,9 @@ test("email operasional selalu memakai shell Anugrah Plastik dan logo CID privat
 
   assert.match(result.html, /ANUGRAH PLASTIK/);
   assert.match(result.html, /cid:brand-logo@anugrahplastik\.com/);
-  assert.ok(result.attachments.some((attachment) => attachment.cid === "brand-logo@anugrahplastik.com"));
+  const logo = result.attachments.find((attachment) => attachment.cid === "brand-logo@anugrahplastik.com");
+  assert.equal(logo?.contentType, "image/png");
+  assert.equal(logo.content.subarray(1, 4).toString(), "PNG", "declared type must match the actual bytes");
   assert.match(layoutPreview.html, /ANUGRAH PLASTIK/);
 });
 

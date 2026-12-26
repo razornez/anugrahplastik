@@ -9,15 +9,15 @@ Koneksi eksternal dijalankan dari server. Kata sandi mailbox dan refresh token G
 3. Masuk sebagai administrator, buka **Lainnya → Koneksi layanan**, lalu masukkan kata sandi `cs@anugrahplastik.com` langsung pada form dan pilih **Uji dan simpan koneksi**.
 4. Isi `CS_MAIL_HOST`, `CS_MAIL_IMAP_PORT`, dan `CS_MAIL_SMTP_PORT` pada environment server dari halaman cPanel **Set Up Mail Client**. Untuk cPanel yang saat ini digunakan, host yang perlu diverifikasi adalah `srv145.niagahoster.com`; jangan memakai hostname web VPS apabila mailbox masih berada di cPanel.
 5. Form akan memeriksa IMAP TLS dan SMTP TLS dari konfigurasi server tersebut sebelum menyimpan rahasia. Kata sandi tidak dicatat ke audit atau log.
-6. Jadwalkan `POST https://anugrahplastik.com/api/integrations/sync` untuk Email setiap lima menit dan Google Ads setiap lima belas menit dengan header `Authorization: Bearer <INTEGRATIONS_CRON_TOKEN>`. Runner mengirim pilihan provider dalam body JSON agar gangguan satu provider tidak menghambat provider lain. Endpoint Email mengimpor metadata 90 hari pertama dan sesudahnya hanya UID baru. Isi email diambil saat dibuka; lampiran hanya ditawarkan untuk diunduh setelah membuka email dan tidak disimpan otomatis.
+6. Jadwalkan `POST https://anugrahplastik.com/api/integrations/sync` untuk Email setiap dua menit dan Google Ads setiap lima belas menit dengan header `Authorization: Bearer <INTEGRATIONS_CRON_TOKEN>`. Runner mengirim pilihan provider dalam body JSON agar gangguan satu provider tidak menghambat provider lain. Endpoint Email mengimpor metadata 90 hari pertama dan sesudahnya hanya UID baru. Isi email diambil saat dibuka; lampiran hanya ditawarkan untuk diunduh setelah membuka email dan tidak disimpan otomatis.
 
 ### Scheduler VPS
 
-Jangan mempertahankan socket IMAP terus-menerus. Gunakan runner `scripts/run-integrations-sync.mjs --service=mail` setiap lima menit dan `--service=ads` setiap lima belas menit. Runner membuka koneksi hanya saat diperlukan dan mengembalikan exit code nonzero bila provider tersebut gagal. Simpan `INTEGRATIONS_CRON_TOKEN` serta `INTEGRATIONS_SYNC_URL` pada `web.env` untuk route server dan pada `integrations-runner.env` root-only untuk unit runner. File runner tidak memuat password mailbox, OAuth secret, atau Developer Token.
+Jangan mempertahankan socket IMAP terus-menerus. Gunakan runner `scripts/run-integrations-sync.mjs --service=mail` setiap dua menit dan `--service=ads` setiap lima belas menit. Runner membuka koneksi hanya saat diperlukan dan mengembalikan exit code nonzero bila provider tersebut gagal. Simpan `INTEGRATIONS_CRON_TOKEN` serta `INTEGRATIONS_SYNC_URL` pada `web.env` untuk route server dan pada `integrations-runner.env` root-only untuk unit runner. File runner tidak memuat password mailbox, OAuth secret, atau Developer Token.
 
 Sebelum timer diaktifkan, uji dari VPS bahwa `CS_MAIL_HOST:CS_MAIL_IMAP_PORT` dan `CS_MAIL_HOST:CS_MAIL_SMTP_PORT` dapat dijangkau, lalu jalankan uji koneksi dari **Koneksi layanan**. Timeout terjadi sebelum autentikasi sehingga bukan bukti kata sandi salah; periksa layanan IMAP/SMTP serta firewall cPanel terlebih dahulu. Isi `INTEGRATIONS_CRON_TOKEN`, URL HTTPS `INTEGRATIONS_SYNC_URL` (atau `APP_ORIGIN`), dan `INTEGRATIONS_ENCRYPTION_KEY` pada environment VPS sebelum menjalankan timer.
 
-Timer Email yang sehat melapor setiap lima menit dan ditandai terlambat setelah 15 menit. Timer Ads melapor setiap lima belas menit dan ditandai terlambat setelah 45 menit; klaim database tetap memastikan laporan hanya ditulis sekali per hari. Halaman admin menampilkan heartbeat masing-masing provider. Jika heartbeat terlambat, data tersimpan tetap dapat dibaca.
+Timer Email yang sehat melapor setiap dua menit dan ditandai terlambat setelah 15 menit. Timer Ads melapor setiap lima belas menit dan ditandai terlambat setelah 45 menit; klaim database tetap memastikan laporan hanya ditulis sekali per hari. Halaman admin menampilkan heartbeat masing-masing provider. Jika heartbeat terlambat, data tersimpan tetap dapat dibaca.
 
 Contoh unit `systemd` (siapkan tetapi **jangan aktifkan** sebelum owner menyetujui deploy):
 
@@ -35,7 +35,8 @@ StandardError=append:/var/log/anugrahplastik/integrations-sync.log
 ```ini
 # /etc/systemd/system/anugrahplastik-integrations-mail.timer
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*:0/2
+AccuracySec=10s
 Persistent=true
 Unit=anugrahplastik-integrations-mail.service
 

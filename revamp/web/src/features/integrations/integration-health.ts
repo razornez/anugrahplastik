@@ -147,7 +147,7 @@ export function getIntegrationHealth({
 }
 
 export const INTEGRATION_HEALTH_STALE_HOURS = {
-  // The VPS checks Email CS every five minutes. Fifteen minutes means the
+  // The VPS checks Email CS every two minutes. Fifteen minutes means the
   // mailbox is no longer fresh enough to claim that it is live.
   mail: 0.25,
   googleAds: 36,

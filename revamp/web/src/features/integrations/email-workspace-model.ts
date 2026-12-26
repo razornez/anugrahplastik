@@ -46,13 +46,101 @@ export function outgoingStatusLabel(status: string) {
   return labels[status] ?? "Status perlu ditinjau";
 }
 
-export function safelyFailedBeforeAcceptance(error: unknown) {
+/**
+ * True only when the server provably did not take the message, so sending again
+ * cannot create a duplicate. `handedOver` comes from `trackHandover`.
+ */
+export function safelyFailedBeforeAcceptance(error: unknown, handedOver?: boolean) {
+  if (handedOver === false) return true;
   const item = error as { code?: string; command?: string; responseCode?: number };
+  if (item?.command === "DATA" && (item.responseCode ?? 0) >= 500) return true;
+  // The connection dropped without an answer while the message was in transit.
+  if (handedOver && !item?.responseCode) return false;
   return (
     ["EAUTH", "EDNS", "ECONNECTION"].includes(item?.code ?? "") ||
     (["CONN", "AUTH", "EHLO", "HELO", "STARTTLS", "MAIL FROM", "RCPT TO"].includes(item?.command ?? "") &&
       (item?.responseCode ?? 0) >= 400)
   );
+}
+
+export type SmtpFailure = { code?: string; command?: string; responseCode?: number; response?: string };
+export type DeliveryResult = {
+  accepted: string[];
+  rejected: string[];
+  /** Server answer to an accepted message; carries the queue ID used by the provider's delivery log. */
+  response?: string;
+  error?: SmtpFailure;
+  /** Diagnostic from a later delivery report. */
+  bounce?: string;
+};
+
+export function smtpFailure(error: unknown): SmtpFailure {
+  const item = (error ?? {}) as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === "string" && value ? value.slice(0, 500) : undefined);
+  return {
+    code: text(item.code),
+    command: text(item.command),
+    responseCode: typeof item.responseCode === "number" ? item.responseCode : undefined,
+    response: text(item.response),
+  };
+}
+
+export function smtpFailureLabel(failure: SmtpFailure) {
+  if (failure.response) return failure.response;
+  const labels: Record<string, string> = {
+    EAUTH: "Server email menolak kredensial mailbox.",
+    EDNS: "Alamat server email tidak ditemukan.",
+    ESOCKET: "Server email tidak dapat dihubungi.",
+    ECONNECTION: "Koneksi ke server email terputus.",
+    ETIMEDOUT: "Server email tidak merespons dalam batas waktu.",
+    ETLS: "Koneksi aman ke server email gagal.",
+  };
+  return labels[failure.code ?? ""] ?? "Server email tidak memberi alasan.";
+}
+
+export type DeliveryReport = { action: "failed" | "delayed" | null; diagnostic: string | null; messageIds: string[] };
+
+/** Reads an RFC 3464 report. Many relays omit References, so the enclosed original identifies the message. */
+export function parseDeliveryReport(source: string): DeliveryReport {
+  const text = source
+    .replaceAll("\0", "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n[ \t]+/g, " ");
+  const boundary = text.indexOf("\n\n");
+  const head = boundary < 0 ? text : text.slice(0, boundary);
+  const body = boundary < 0 ? "" : text.slice(boundary);
+  const ids = (value: string) => value.match(/<[^<>\s]{1,498}>/g) ?? [];
+  const originals = [...body.matchAll(/^Message-ID:(.*)$/gim)].flatMap((match) => ids(match[1]));
+  const referenced = [...head.matchAll(/^(?:In-Reply-To|References):(.*)$/gim)].flatMap((match) =>
+    ids(match[1]).slice(-1),
+  );
+  const actions = [...body.matchAll(/^Action:\s*([a-z]+)/gim)].map((match) => match[1].toLowerCase());
+  const diagnostic = body.match(/^Diagnostic-Code:\s*(.+)$/im)?.[1].trim();
+  return {
+    action: actions.includes("failed") ? "failed" : actions.includes("delayed") ? "delayed" : null,
+    diagnostic: diagnostic ? diagnostic.slice(0, 500) : null,
+    messageIds: [...new Set(originals.length ? originals : referenced)].slice(0, 10),
+  };
+}
+
+export function bounceOutcome(report: DeliveryReport | null, subject: string): "failed" | "delayed" {
+  return report?.action ?? (/\bdelay(?:ed)?\b|still being retried/i.test(subject) ? "delayed" : "failed");
+}
+
+/** One oversized header must not stop every later message from being synchronized. */
+export function mailColumn(value: string | null | undefined, max: number) {
+  return value?.replaceAll("\0", "").slice(0, max) || null;
+}
+
+export function mailDate(value: unknown) {
+  if (!value) return null;
+  const date = new Date(value instanceof Date ? value.getTime() : String(value));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function appendToEmailBody(html: string, addition: string) {
+  const end = html.toLowerCase().lastIndexOf("</body>");
+  return end < 0 ? html + addition : html.slice(0, end) + addition + html.slice(end);
 }
 
 export function replyRecipients(

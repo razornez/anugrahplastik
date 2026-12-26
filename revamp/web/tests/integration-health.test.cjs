@@ -181,7 +181,8 @@ test("production scheduler isolates Email CS and Google Ads timers", () => {
     assert.doesNotMatch(service, /web\.env/);
   }
   assert.match(mailService, /--service=mail/);
-  assert.match(mailTimer, /OnCalendar=\*:0\/5/);
+  assert.match(mailTimer, /OnCalendar=\*:0\/2/);
+  assert.match(mailTimer, /AccuracySec=10s/);
   assert.match(adsService, /--service=ads/);
   assert.match(adsTimer, /OnCalendar=\*:0\/15/);
 });

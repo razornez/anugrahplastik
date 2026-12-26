@@ -33,10 +33,15 @@ import { issuePrivateDocumentLink, revokePrivateDocumentLinks } from "./private-
 import { privateFilePath } from "@/features/operations/private-storage";
 import {
   maxUploadBytes,
+  appendToEmailBody,
   parseRecipients,
   safelyFailedBeforeAcceptance,
+  smtpFailure,
+  smtpFailureLabel,
+  type DeliveryResult,
   type EmailRecipients,
 } from "./email-workspace-model";
+import { trackHandover } from "./smtp-handover";
 
 export type DraftPayload = {
   to: string;
@@ -468,14 +473,17 @@ export async function prepareDraft(id: string, revision: number, allowUnscanned 
         (character) =>
           ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character,
       );
-      formatted.html += `<p><strong>Dokumen berukuran besar</strong><br><a href="${safeUrl}">Unduh dokumen melalui tautan privat</a><br><small>Tautan berlaku 30 hari.</small></p>`;
+      formatted.html = appendToEmailBody(
+        formatted.html,
+        `<p><strong>Dokumen berukuran besar</strong><br><a href="${safeUrl}">Unduh dokumen melalui tautan privat</a><br><small>Tautan berlaku 30 hari.</small></p>`,
+      );
       formatted.text += `\n\nDokumen berukuran besar: ${link.url}\nTautan berlaku 30 hari.`;
     }
   }
   formatted.attachments.forEach((file) =>
     attachments.push({
       filename: file.filename ?? "gambar-template.jpg",
-      contentType: "image/jpeg",
+      contentType: file.contentType,
       cid: file.cid,
       content: file.content.toString("base64"),
       sha256: createHash("sha256").update(file.content).digest("hex"),
@@ -663,7 +671,7 @@ export async function sendPreparedDraft(attemptId: string) {
   });
   let status = simulate ? "simulated" : "uncertain";
   let messageId: string | undefined;
-  let results: { accepted: string[]; rejected: string[] } = { accepted: [], rejected: [] };
+  let results: DeliveryResult = { accepted: [], rejected: [] };
   if (!simulate && settings) {
     const transport = nodemailer.createTransport({
       host: settings.host,
@@ -680,6 +688,7 @@ export async function sendPreparedDraft(attemptId: string) {
       disableFileAccess: true,
       disableUrlAccess: true,
     });
+    const handover = trackHandover(transport);
     try {
       const result = await transport.sendMail({
         from: { name: snapshot.senderName || "Anugrah Plastik", address: snapshot.from },
@@ -702,10 +711,15 @@ export async function sendPreparedDraft(attemptId: string) {
       });
       messageId = result.messageId;
       const address = (value: string | { address: string }) => (typeof value === "string" ? value : value.address);
-      results = { accepted: result.accepted.map(address), rejected: result.rejected.map(address) };
+      results = {
+        accepted: result.accepted.map(address),
+        rejected: result.rejected.map(address),
+        response: result.response?.slice(0, 500),
+      };
       status = results.accepted.length ? (results.rejected.length ? "partial" : "sent") : "failed";
     } catch (error) {
-      status = safelyFailedBeforeAcceptance(error) ? "failed" : "uncertain";
+      status = safelyFailedBeforeAcceptance(error, handover.handedOver) ? "failed" : "uncertain";
+      results.error = smtpFailure(error);
     } finally {
       transport.close();
     }
@@ -746,7 +760,7 @@ export async function sendPreparedDraft(attemptId: string) {
       .insert(auditLogs)
       .values({ actorId: user.id, action: `email_workspace.${status}`, entityType: "email", entityId: started.id });
   });
-  return { status, attemptId };
+  return { status, attemptId, reason: results.error ? smtpFailureLabel(results.error) : null };
 }
 
 export async function removeDraftFile(id: string, revision: number, fileId: string) {

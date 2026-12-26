@@ -1,9 +1,17 @@
 import "server-only";
-import { and, desc, eq, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
-import { mailThreadKey } from "./email-workspace-model";
+import {
+  bounceOutcome,
+  mailColumn,
+  mailDate,
+  mailThreadKey,
+  parseDeliveryReport,
+  type DeliveryReport,
+  type DeliveryResult,
+} from "./email-workspace-model";
 import { getDatabase } from "@/lib/database/client";
 import {
   auditLogs,
@@ -77,15 +85,26 @@ export function classifyMailboxFailure(error: unknown): MailboxFailure {
   };
 }
 
-export async function testMailbox(settings: MailSettings) {
-  const imap = new ImapFlow({
+/** Bounded so a stalled server releases the sync lock before the next scheduled run. */
+function openMailbox(settings: MailSettings) {
+  const client = new ImapFlow({
     host: settings.host,
     port: settings.imapPort,
     secure: true,
     auth: { user: settings.email, pass: settings.password },
     logger: false,
     connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
   });
+  // Pending commands reject on their own. Without a listener the same failure
+  // is also an unhandled "error" event, which terminates the server process.
+  client.on("error", () => {});
+  return client;
+}
+
+export async function testMailbox(settings: MailSettings) {
+  const imap = openMailbox(settings);
   const smtp = nodemailer.createTransport({
     host: settings.host,
     port: settings.smtpPort,
@@ -246,18 +265,137 @@ export async function syncMailbox() {
   });
 }
 
+type Database = NonNullable<ReturnType<typeof getDatabase>>;
+type PendingReport = { emailId: string; uid: number; subject: string; rootKey: string | null };
+
+function isDeliveryReport(from: string, subject: string) {
+  return (
+    /^(mailer-daemon|postmaster)@/i.test(from) ||
+    /(delivery status notification|mail delivery failed|undeliver|returned mail|failure notice)/i.test(subject)
+  );
+}
+
+async function linkTransactionReply(database: Database, emailId: string, rootKey: string) {
+  const matches = await database
+    .select({ transactionId: csEmailOutbox.linkedTransactionId })
+    .from(csEmailOutbox)
+    .where(and(eq(csEmailOutbox.messageId, rootKey), isNotNull(csEmailOutbox.linkedTransactionId)))
+    .limit(2);
+  const transactionId = matches.length === 1 ? matches[0].transactionId : null;
+  if (!transactionId) return;
+  await database.transaction(async (tx) => {
+    await tx.update(csEmails).set({ linkedTransactionId: transactionId }).where(eq(csEmails.id, emailId));
+    await tx.insert(auditLogs).values({
+      action: "transaction.email_reply_linked",
+      entityType: "transaction",
+      entityId: transactionId,
+      metadata: { emailId, method: "message_id" },
+    });
+  });
+}
+
+/** An unreadable report falls back to its headers instead of blocking the mailbox. */
+async function readDeliveryReport(client: ImapFlow, uid: number): Promise<DeliveryReport | null> {
+  try {
+    const { content } = await client.download(String(uid), undefined, { uid: true, maxBytes: 512 * 1024 });
+    const chunks: Buffer[] = [];
+    for await (const chunk of content) chunks.push(Buffer.from(chunk));
+    return parseDeliveryReport(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function applyDeliveryReport(database: Database, report: PendingReport, parsed: DeliveryReport | null) {
+  // A delay notice means the relay is still retrying; the message has not failed.
+  if (bounceOutcome(parsed, report.subject) === "delayed") return;
+  const messageIds = parsed?.messageIds.length ? parsed.messageIds : report.rootKey ? [report.rootKey] : [];
+  if (!messageIds.length) return;
+  // An uncertain attempt has no stored Message-ID, but its own ID is the local part.
+  const attemptIds = messageIds.flatMap(
+    (id) => id.match(/^<([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})@anugrahplastik\.com>$/i)?.[1] ?? [],
+  );
+  const matches = await database
+    .select({
+      id: csEmailOutbox.id,
+      messageId: csEmailOutbox.messageId,
+      transactionId: csEmailOutbox.linkedTransactionId,
+      sentBy: csEmailOutbox.sentBy,
+      resultCiphertext: csEmailOutbox.resultCiphertext,
+    })
+    .from(csEmailOutbox)
+    .where(
+      and(
+        or(
+          inArray(csEmailOutbox.messageId, messageIds),
+          attemptIds.length ? inArray(csEmailOutbox.id, attemptIds) : undefined,
+        ),
+        inArray(csEmailOutbox.status, ["sent", "partial", "uncertain", "pending", "bounced"]),
+      ),
+    )
+    .limit(2);
+  if (matches.length !== 1) return;
+  const [match] = matches;
+  const result: DeliveryResult = match.resultCiphertext
+    ? decryptSecret<DeliveryResult>(match.resultCiphertext)
+    : { accepted: [], rejected: [] };
+  await database.transaction(async (tx) => {
+    await tx
+      .update(csEmailOutbox)
+      .set({
+        status: "bounced",
+        resultCiphertext: encryptSecret({ ...result, bounce: parsed?.diagnostic ?? report.subject.slice(0, 500) }),
+      })
+      .where(eq(csEmailOutbox.id, match.id));
+    let ownerId: string | null = null;
+    if (match.transactionId) {
+      await tx
+        .update(csEmails)
+        .set({ linkedTransactionId: match.transactionId })
+        .where(eq(csEmails.id, report.emailId));
+      if (match.messageId)
+        await tx
+          .update(transactionDocuments)
+          .set({
+            payload: sql`coalesce(${transactionDocuments.payload}, '{}'::jsonb) || '{"lastEmailState":"bounced"}'::jsonb`,
+          })
+          .where(eq(transactionDocuments.sentMessageId, match.messageId));
+      const [transaction] = await tx
+        .select({ ownerId: businessTransactions.ownerId })
+        .from(businessTransactions)
+        .where(eq(businessTransactions.id, match.transactionId))
+        .limit(1);
+      ownerId = transaction?.ownerId ?? null;
+    }
+    const recipients = new Set([match.sentBy, ownerId].filter((id): id is string => Boolean(id)));
+    if (recipients.size)
+      await tx.insert(userNotifications).values(
+        [...recipients].map((userId) => ({
+          userId,
+          kind: "email_bounce",
+          title: "Email gagal diterima",
+          body: match.transactionId
+            ? "Periksa alamat penerima lalu kirim ulang dokumen bila sudah diperbaiki."
+            : "Email dikembalikan oleh server penerima. Buka detailnya untuk melihat alasan.",
+          href: match.transactionId
+            ? `/admin/transactions/${match.transactionId}`
+            : `/admin/email?folder=sent&email=outbox:${match.id}`,
+        })),
+      );
+    await tx.insert(auditLogs).values({
+      action: match.transactionId ? "transaction.email_bounced" : "email_workspace.bounced",
+      entityType: match.transactionId ? "transaction" : "email",
+      entityId: match.transactionId ?? match.id,
+      metadata: { emailId: report.emailId, method: "message_id" },
+    });
+  });
+}
+
 async function syncMailboxUnlocked() {
   const database = getDatabase();
   const settings = await getMailboxSettings();
   if (!database || !settings) return { synced: 0, skipped: true };
-  const client = new ImapFlow({
-    host: settings.host,
-    port: settings.imapPort,
-    secure: true,
-    auth: { user: settings.email, pass: settings.password },
-    logger: false,
-    connectionTimeout: 10_000,
-  });
+  const client = openMailbox(settings);
   let synced = 0;
   try {
     await client.connect();
@@ -293,6 +431,7 @@ async function syncMailboxUnlocked() {
         );
         if (!uids.length) continue;
         const uidValidity = String(mailbox?.uidValidity ?? "unknown");
+        const reports: PendingReport[] = [];
         for (let offset = 0; offset < uids.length; offset += 200) {
           const batch = uids.slice(offset, offset + 200);
           for await (const message of client.fetch(
@@ -305,10 +444,9 @@ async function syncMailboxUnlocked() {
             const references = Array.isArray(header?.references)
               ? header.references.join(" ")
               : (header?.references ?? null);
-            const rootKey = mailThreadKey(
-              message.envelope?.messageId ?? null,
-              message.envelope?.inReplyTo ?? null,
-              references,
+            const rootKey = mailColumn(
+              mailThreadKey(message.envelope?.messageId ?? null, message.envelope?.inReplyTo ?? null, references),
+              500,
             );
             const to =
               message.envelope?.to
@@ -322,100 +460,46 @@ async function syncMailboxUnlocked() {
                 uidValidity,
                 uid: message.uid,
                 size: message.size ?? 0,
-                messageId: message.envelope?.messageId ?? null,
-                inReplyTo: message.envelope?.inReplyTo ?? null,
-                references,
-                replyToAddress:
+                messageId: mailColumn(message.envelope?.messageId, 500),
+                inReplyTo: mailColumn(message.envelope?.inReplyTo, 500),
+                references: mailColumn(references, 50_000),
+                replyToAddress: mailColumn(
                   header?.replyTo?.value
                     .map((item) => item.address)
                     .filter(Boolean)
-                    .join(", ") ?? null,
-                ccAddress: Array.isArray(header?.cc)
-                  ? header.cc
-                      .flatMap((item) => item.value)
-                      .map((item) => item.address)
-                      .filter(Boolean)
-                      .join(", ")
-                  : (header?.cc?.value
-                      .map((item) => item.address)
-                      .filter(Boolean)
-                      .join(", ") ?? null),
+                    .join(", "),
+                  1000,
+                ),
+                ccAddress: mailColumn(
+                  (Array.isArray(header?.cc) ? header.cc : header?.cc ? [header.cc] : [])
+                    .flatMap((item) => item.value)
+                    .map((item) => item.address)
+                    .filter(Boolean)
+                    .join(", "),
+                  1000,
+                ),
                 threadKey: rootKey,
-                fromName: address?.name?.slice(0, 255) ?? null,
-                fromAddress: address?.address?.slice(0, 255) ?? null,
-                toAddress: to?.slice(0, 1000) ?? null,
-                subject: (message.envelope?.subject || "(tanpa subjek)").slice(0, 998),
-                receivedAt: message.internalDate
-                  ? new Date(String(message.internalDate))
-                  : message.envelope?.date
-                    ? new Date(String(message.envelope.date))
-                    : null,
+                fromName: mailColumn(address?.name, 255),
+                fromAddress: mailColumn(address?.address, 255),
+                toAddress: mailColumn(to, 1000),
+                subject: mailColumn(message.envelope?.subject, 998) ?? "(tanpa subjek)",
+                receivedAt: mailDate(message.internalDate) ?? mailDate(message.envelope?.date),
               })
               .onConflictDoNothing()
               .returning({ id: csEmails.id });
-            if (inserted[0] && folder === "inbox" && rootKey) {
-              const isBounce =
-                /^(mailer-daemon|postmaster)@/i.test(address?.address ?? "") ||
-                /(delivery status notification|mail delivery failed|undeliver|returned mail|failure notice)/i.test(
-                  message.envelope?.subject ?? "",
-                );
-              const matches = await database
-                .select({
-                  id: csEmailOutbox.id,
-                  transactionId: csEmailOutbox.linkedTransactionId,
-                  sentBy: csEmailOutbox.sentBy,
-                })
-                .from(csEmailOutbox)
-                .where(and(eq(csEmailOutbox.messageId, rootKey), isNotNull(csEmailOutbox.linkedTransactionId)))
-                .limit(2);
-              if (matches.length === 1 && matches[0].transactionId) {
-                const transactionId = matches[0].transactionId;
-                await database.transaction(async (tx) => {
-                  await tx
-                    .update(csEmails)
-                    .set({ linkedTransactionId: transactionId })
-                    .where(eq(csEmails.id, inserted[0].id));
-                  if (isBounce) {
-                    await tx
-                      .update(csEmailOutbox)
-                      .set({ status: "bounced" })
-                      .where(eq(csEmailOutbox.id, matches[0].id));
-                    await tx
-                      .update(transactionDocuments)
-                      .set({
-                        payload: sql`coalesce(${transactionDocuments.payload}, '{}'::jsonb) || '{"lastEmailState":"bounced"}'::jsonb`,
-                      })
-                      .where(eq(transactionDocuments.sentMessageId, rootKey));
-                    const [transaction] = await tx
-                      .select({ ownerId: businessTransactions.ownerId })
-                      .from(businessTransactions)
-                      .where(eq(businessTransactions.id, transactionId))
-                      .limit(1);
-                    const recipients = new Set(
-                      [matches[0].sentBy, transaction?.ownerId].filter((id): id is string => Boolean(id)),
-                    );
-                    if (recipients.size)
-                      await tx.insert(userNotifications).values(
-                        [...recipients].map((userId) => ({
-                          userId,
-                          kind: "email_bounce",
-                          title: "Email gagal diterima",
-                          body: "Periksa alamat penerima lalu kirim ulang dokumen bila sudah diperbaiki.",
-                          href: `/admin/transactions/${transactionId}`,
-                        })),
-                      );
-                  }
-                  await tx.insert(auditLogs).values({
-                    action: isBounce ? "transaction.email_bounced" : "transaction.email_reply_linked",
-                    entityType: "transaction",
-                    entityId: transactionId,
-                    metadata: { emailId: inserted[0].id, method: "message_id" },
-                  });
-                });
-              }
+            const subject = message.envelope?.subject ?? "";
+            if (inserted[0] && folder === "inbox") {
+              // IMAP cannot run another command inside this fetch, so reports are read afterwards.
+              if (isDeliveryReport(address?.address ?? "", subject))
+                reports.push({ emailId: inserted[0].id, uid: message.uid, subject, rootKey });
+              else if (rootKey) await linkTransactionReply(database, inserted[0].id, rootKey);
             }
             synced += inserted.length;
           }
+        }
+        for (const report of reports) {
+          const parsed = await readDeliveryReport(client, report.uid);
+          await applyDeliveryReport(database, report, parsed);
         }
         const nextCursor = {
           uidValidity,
@@ -494,14 +578,7 @@ export async function fetchEmailBody(folder: "inbox" | "sent", uid: number, uidV
 
   const settings = await getMailboxSettings();
   if (!settings) throw new Error("Email CS belum tersambung.");
-  const client = new ImapFlow({
-    host: settings.host,
-    port: settings.imapPort,
-    secure: true,
-    auth: { user: settings.email, pass: settings.password },
-    logger: false,
-    connectionTimeout: 10_000,
-  });
+  const client = openMailbox(settings);
   try {
     await client.connect();
     const boxes = await client.list();

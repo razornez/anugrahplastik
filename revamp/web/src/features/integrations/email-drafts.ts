@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID, createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { and, eq, inArray, isNull, desc, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import nodemailer from "nodemailer";
 import { getSession } from "@/lib/auth/session";
@@ -13,6 +13,7 @@ import {
   csEmailOutbox,
   emailTemplateAttachments,
   auditLogs,
+  customers,
   transactionDocuments,
   userNotifications,
   users,
@@ -35,6 +36,7 @@ import {
   maxUploadBytes,
   appendToEmailBody,
   parseRecipients,
+  recipientTypos,
   safelyFailedBeforeAcceptance,
   smtpFailure,
   smtpFailureLabel,
@@ -388,6 +390,34 @@ export async function uploadDraftFile(id: string, revision: number, filename: st
   return readDraft(id);
 }
 
+/** Inbound senders are left out on purpose: a spoofed lookalike must never become a suggestion. */
+async function knownRecipients(database: NonNullable<ReturnType<typeof getDatabase>>) {
+  const [sent, contacts] = await Promise.all([
+    database
+      .select({ result: csEmailOutbox.resultCiphertext })
+      .from(csEmailOutbox)
+      .where(inArray(csEmailOutbox.status, ["sent", "partial"]))
+      .orderBy(desc(csEmailOutbox.sentAt))
+      .limit(500),
+    database.select({ email: customers.email }).from(customers).where(isNotNull(customers.email)),
+  ]);
+  const known = new Map<string, number>();
+  const add = (address: string) => {
+    const key = address.trim().toLowerCase();
+    if (key) known.set(key, (known.get(key) ?? 0) + 1);
+  };
+  for (const { result } of sent) {
+    if (!result) continue;
+    try {
+      decryptSecret<DeliveryResult>(result).accepted.forEach(add);
+    } catch {
+      // A record from an older encryption key only makes the hint less complete.
+    }
+  }
+  contacts.forEach(({ email }) => add(email ?? ""));
+  return known;
+}
+
 export async function prepareDraft(id: string, revision: number, allowUnscanned = false) {
   const { database, user, row } = await accessibleDraft(id);
   if (row.status !== "draft" || row.revision !== revision)
@@ -578,6 +608,7 @@ export async function prepareDraft(id: string, revision: number, allowUnscanned 
     html: preview,
     text: snapshot.text,
     recipients,
+    typos: recipientTypos(recipients, await knownRecipients(database)),
     from: snapshot.from,
     subject: snapshot.subject,
     files: attachments.map((file) => ({ filename: file.filename, size: Buffer.from(file.content, "base64").length })),

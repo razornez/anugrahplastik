@@ -16,8 +16,14 @@ loaded._compile(
   }).outputText,
   filename,
 );
-const { parseRecipients, mailThreadKey, replyRecipients, safelyFailedBeforeAcceptance, outgoingStatusLabel } =
-  loaded.exports;
+const {
+  parseRecipients,
+  recipientTypos,
+  mailThreadKey,
+  replyRecipients,
+  safelyFailedBeforeAcceptance,
+  outgoingStatusLabel,
+} = loaded.exports;
 
 test("Email tabs do not retain the legacy duplicate compose action or its conflicting styles", () => {
   for (const file of [
@@ -150,6 +156,24 @@ test("Recipient validation includes CC/BCC, accepts separators, rejects duplicat
   assert.throws(() => parseRecipients({ to: "not-email" }), /valid/);
   assert.throws(() => parseRecipients({ to: "" }), /minimal/);
   assert.deepEqual(parseRecipients({ to: "" }, false), { to: [], cc: [], bcc: [] });
+});
+test("A likely recipient typo is flagged, while established and unrelated addresses are not", () => {
+  const known = new Map([
+    ["nirmala@example.com", 12],
+    ["nirmla@example.com", 2],
+    ["rina@example.com", 4],
+    ["dina@example.com", 3],
+    ["purchasing.team@example.com", 1],
+  ]);
+  const check = (to, cc = []) => recipientTypos({ to, cc, bcc: [] }, known);
+  assert.deepEqual(check(["new@example.com"], ["nirmla@example.com"]), [
+    { field: "cc", address: "nirmla@example.com", suggestion: "nirmala@example.com" },
+  ]);
+  assert.equal(check(["NIRMALA@exmaple.com"])[0].suggestion, "nirmala@example.com");
+  assert.equal(check(["purchsing.taem@example.com"])[0].suggestion, "purchasing.team@example.com");
+  assert.deepEqual(check(["nirmala@example.com", "dina@example.com", "someone@example.com"]), []);
+  assert.deepEqual(check(["nirmala@example.com"], ["nirmla@example.com"]), [], "the suggestion is already a recipient");
+  assert.deepEqual(recipientTypos({ to: ["a@example.com"], cc: [], bcc: [] }, new Map()), []);
 });
 test("The recipient limit covers all three fields", () => {
   const addresses = Array.from({ length: 10 }, (_, i) => `user${i}@example.com`).join(",");
@@ -356,6 +380,12 @@ test("Local database: draft ownership, revisions, frozen preview, SMTP outcomes 
               `${expected} delivery must keep its draft immutable`,
             );
         }
+        const mistyped = await workspace.createDraft({ ...payload, to: "qa@exmple.invalid" }, 1);
+        const mistypedPreview = await workspace.prepareDraft(mistyped.id, 1);
+        assert.deepEqual(mistypedPreview.typos, [
+          { field: "to", address: "qa@exmple.invalid", suggestion: "qa@example.invalid" },
+        ]);
+        assert.deepEqual(frozen.typos, []);
         const conversations = compile(resolve(__dirname, "../src/features/integrations/email-conversations.ts"), stubs);
         let imapConnections = 0;
         let changedValidity = false;

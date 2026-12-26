@@ -11,6 +11,7 @@ import {
   confirmEmailDraft,
   prepareEmailDraft,
 } from "@/features/integrations/email-workspace-actions";
+import type { RecipientTypo } from "@/features/integrations/email-workspace-model";
 import type { EmailNode } from "@/features/integrations/email-templates";
 
 const RichEmailEditor = dynamic(
@@ -39,6 +40,7 @@ type Preview =
         recipients: { to: string[]; cc: string[]; bcc: string[] };
         from: string;
         subject: string;
+        typos: RecipientTypo[];
         files: { filename: string; size: number }[];
         documentInfo?: { number: string | null; type: string; version: number };
       };
@@ -481,6 +483,12 @@ export function TransactionEmailComposer({
                       </div>
                     ))}
                   </div>
+                  {preview.typos.map((typo) => (
+                    <p className="integration-alert" role="alert" key={typo.address}>
+                      Alamat <strong>{typo.address}</strong> mirip dengan <strong>{typo.suggestion}</strong> yang lebih
+                      sering dipakai. Jika salah ketik, perbaiki di Data master pelanggan.
+                    </p>
+                  ))}
                   <iframe referrerPolicy="no-referrer" sandbox="" srcDoc={preview.html} title="Pratinjau email final" />
                   <p className="transaction-email-helper">
                     {preview.simulation

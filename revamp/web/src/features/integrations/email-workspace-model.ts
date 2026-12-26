@@ -24,6 +24,46 @@ export function parseRecipients(input: { to: string; cc?: string; bcc?: string }
   return result;
 }
 
+export type RecipientTypo = { field: keyof EmailRecipients; address: string; suggestion: string };
+
+/** Edit distance where swapping two neighbouring letters counts as one mistake. */
+function editDistance(a: string, b: string) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) rows[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+    }
+  return rows[a.length][b.length];
+}
+
+/**
+ * Compares usage instead of asking "was this used before": the relay accepts a
+ * mistyped address, so an earlier typo is also in the history.
+ */
+export function recipientTypos(recipients: EmailRecipients, known: ReadonlyMap<string, number>): RecipientTypo[] {
+  const chosen = new Set(Object.values(recipients).flatMap((list) => list.map((item) => item.toLowerCase())));
+  return (["to", "cc", "bcc"] as const).flatMap((field) =>
+    recipients[field].flatMap((address) => {
+      const key = address.toLowerCase();
+      const allowed = key.indexOf("@") >= 10 ? 2 : 1;
+      const [match] = [...known]
+        .filter(
+          ([other, uses]) =>
+            !chosen.has(other) &&
+            uses >= Math.max(1, 3 * (known.get(key) ?? 0)) &&
+            Math.abs(other.length - key.length) <= allowed &&
+            editDistance(key, other) <= allowed,
+        )
+        .sort((a, b) => b[1] - a[1]);
+      return match ? [{ field, address, suggestion: match[0] }] : [];
+    }),
+  );
+}
+
 export function mailThreadKey(messageId: string | null, inReplyTo: string | null, references?: string | null) {
   const ids = (references ?? "").match(/<[^<>\s]{1,498}>/g) ?? [];
   const valid = (value: string | null) => (value && /^<[^<>\s]{1,498}>$/.test(value) ? value : null);

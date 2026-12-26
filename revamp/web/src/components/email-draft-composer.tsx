@@ -11,7 +11,7 @@ import {
   removeEmailDraftFile,
 } from "@/features/integrations/email-workspace-actions";
 import type { DraftView } from "@/features/integrations/email-drafts";
-import { outgoingStatusLabel } from "@/features/integrations/email-workspace-model";
+import { outgoingStatusLabel, type RecipientTypo } from "@/features/integrations/email-workspace-model";
 import { EmailEditorShimmer } from "@/components/email-loading-shimmer";
 const Editor = dynamic(() => import("./rich-email-editor").then((module) => module.RichEmailEditor), {
   loading: () => <EmailEditorShimmer />,
@@ -143,6 +143,15 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
     setValue((current) => ({ ...current, ...next }));
     setPreview(null);
     setSaveStatus("Perubahan belum tersimpan");
+  }
+  function applySuggestion({ field, address, suggestion }: RecipientTypo) {
+    change({
+      [field]: value[field]
+        .split(/[,;]/)
+        .map((item) => (item.trim().toLowerCase() === address.toLowerCase() ? suggestion : item.trim()))
+        .filter(Boolean)
+        .join(", "),
+    });
   }
   async function prepare() {
     setBusy(true);
@@ -396,6 +405,26 @@ export function EmailDraftComposer({ initial, currentUserId }: { initial: DraftV
       {preview ? (
         <section className="email-final-preview" aria-label="Konfirmasi pengiriman">
           <h3>Periksa penerima dan isi terakhir</h3>
+          {preview.typos.map((typo) => (
+            <div className="integration-alert" role="alert" key={typo.address}>
+              <p>
+                Alamat <strong>{typo.address}</strong> mirip dengan <strong>{typo.suggestion}</strong> yang lebih sering
+                dipakai. Mungkin salah ketik.
+              </p>
+              {value.documentSource ? (
+                <p>Perbaiki di Data master pelanggan jika salah.</p>
+              ) : (
+                <button
+                  type="button"
+                  className="admin-secondary-button"
+                  disabled={busy}
+                  onClick={() => applySuggestion(typo)}
+                >
+                  Ganti ke {typo.suggestion}
+                </button>
+              )}
+            </div>
+          ))}
           {preview.documentInfo ? (
             <p>
               Dokumen: {preview.documentInfo.number || "Nomor belum tersedia"} ·

@@ -33,3 +33,7 @@ The concurrency test uses two independent database connections and a mocked tran
 ## Outstanding acceptance
 
 Live SMTP/IMAP failure and reconnect tests require a separately approved test mailbox. Production delivery is not enabled by this document. Cross-tab conflict/copy recovery and local simulation have been exercised in the browser. Rollback tests cover corrupt/oversized PDF files, valid JPG/PNG/WebP, rejected SVG, attachment counts, removal and archived private bytes. Real mailbox reconnect/failure acceptance and full final accessibility review remain required before release. Keep the shared DocGen send workflow under its existing restrictions; this workspace does not replace its release approval.
+
+## Recipient typo hint
+
+The final preview warns when a recipient closely resembles an address that is used at least three times as often. Usage comes from the 500 latest accepted sends plus customer master data. Bounced sends and inbound senders are excluded. The hint never blocks sending.
